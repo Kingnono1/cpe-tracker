@@ -530,6 +530,7 @@ select:focus, input:focus {
 .zoom-ctrl button:last-child { border-bottom: none; }
 .zoom-ctrl button:hover { background: var(--bg-hover); color: var(--primary); }
 .zoom-ctrl button:active { background: var(--bg-active); }
+.zoom-ctrl button.active { color: var(--primary); background: var(--primary-soft); }
 
 /* 比例尺 */
 .scalebar {

@@ -633,6 +633,29 @@
 
   function updateFollowBtn(on) {
     $('btnFollow').textContent = on ? '🎯 跟随中' : '🎯 跟随';
+    var locate = $('btnLocate');
+    if (locate) locate.classList.toggle('active', !!on);
+  }
+
+  /** 回到最新一个有效采样点，并开启跟随。 */
+  function locateMe() {
+    var pts = engine.points;
+    var last = null;
+    for (var i = pts.length - 1; i >= 0; i--) {
+      if (pts[i].lon != null && pts[i].lat != null && pts[i].valid !== false) {
+        last = pts[i];
+        break;
+      }
+    }
+    if (!last) {
+      toast('暂无定位数据，请先开始路测', 'err');
+      return;
+    }
+    engine.setCenter(last.lon, last.lat);
+    if (engine.zoom < 16) engine.setZoom(16);
+    engine.followLatest = true;
+    updateFollowBtn(true);
+    engine.invalidate();
   }
 
   function applySessionInfo(s) {
@@ -789,6 +812,7 @@
       engine.followLatest = !engine.followLatest;
       updateFollowBtn(engine.followLatest);
     });
+    $('btnLocate').addEventListener('click', locateMe);
     $('btnLine').addEventListener('click', function () {
       engine.showLine = !engine.showLine;
       engine.invalidate();
