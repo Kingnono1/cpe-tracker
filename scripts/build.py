@@ -69,7 +69,16 @@ def main() -> int:
 
     if args.zip:
         archive = release / f"CPE-Tracker-{VERSION}-Windows-x64-portable"
-        shutil.make_archive(str(archive), "zip", root_dir=ROOT / "dist", base_dir="CPE-Tracker")
+        # zip 内放 portable.flag：解压后数据写在 exe 旁边。
+        # dist 本身不放，保持它是“发布版”目录。
+        flag = dist / "portable.flag"
+        flag.write_text("portable", encoding="utf-8")
+        try:
+            shutil.make_archive(
+                str(archive), "zip", root_dir=ROOT / "dist", base_dir="CPE-Tracker"
+            )
+        finally:
+            flag.unlink(missing_ok=True)
         print(f"[OK] 便携版：{archive}.zip")
 
     if not args.no_installer:

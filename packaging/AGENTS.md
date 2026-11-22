@@ -21,6 +21,7 @@ scripts/build.py
 - 安装器只写 `{app}`；用户数据由程序写到 `%LOCALAPPDATA%`。
 - 卸载默认保留用户数据。
 - 不把 `data/`、`logs/`、`tiles/`、`.env`、`.venv/` 打进安装包。
+- 便携 zip 必须包含 `portable.flag`；打包完成后从 `dist` 移除该文件，保持 dist 为发布版。
 
 ## 验证
 

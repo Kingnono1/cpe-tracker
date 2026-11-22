@@ -63,6 +63,8 @@ release\CPE-Tracker-2.7.0-Setup.exe
 python scripts\build.py --no-installer --zip
 ```
 
+便携 zip 内含 `portable.flag`，解压后数据写在 exe 旁边；`dist/` 目录本身是发布版。
+
 ## 目录约定
 
 ```text
