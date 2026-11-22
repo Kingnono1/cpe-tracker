@@ -3,8 +3,8 @@
 仍然是原来的 FastAPI + 前端，只是用 pywebview 提供一个独立窗口：
 双击图标后不会出现浏览器地址栏，关闭窗口即退出（或保留已运行的服务）。
 
-Windows 使用 Edge WebView2；Linux 使用 WebKitGTK。若当前环境没有可用的
-WebView，则自动退回系统默认浏览器，至少保证程序能打开。
+Windows 使用 Edge WebView2。若当前环境没有可用的 WebView，则自动退回
+系统默认浏览器，至少保证程序能打开。
 """
 
 from __future__ import annotations

@@ -53,7 +53,7 @@ SOURCES = {
     ),
 }
 
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 
 # 每档：半径 km -> 缩放级别区间（单点模式默认值）
 DEFAULT_TIERS = {120: "8-11", 60: "12-14", 30: "15-16", 12: "17-17"}

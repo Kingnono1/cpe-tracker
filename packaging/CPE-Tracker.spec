@@ -1,8 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller one-folder build for CPE-Tracker."""
 
-import sys
-
 from pathlib import Path
 
 from PyInstaller.utils.hooks import get_package_paths
@@ -21,38 +19,22 @@ hiddenimports = [
     "uvicorn.protocols.http.auto",
     "uvicorn.protocols.websockets.auto",
     "uvicorn.lifespan.on",
+    "webview.platforms.edgechromium",
+    "webview.platforms.mshtml",
+    "webview.platforms.win32",
+    "webview.platforms.winforms",
+    "pythonnet",
+    "clr_loader",
 ]
 
 excludes = [
     "matplotlib", "numpy", "IPython", "pytest", "sphinx", "docutils",
     "PIL", "pandas", "scipy", "notebook", "jupyter", "nbformat",
     "jsonschema", "black", "yapf", "zmq", "nacl", "bcrypt",
+    "gi", "qtpy", "PyQt5", "PyQt6", "PySide2", "PySide6",
+    "webview.platforms.gtk", "webview.platforms.qt",
+    "webview.platforms.cef", "webview.platforms.cocoa",
 ]
-
-if sys.platform == "win32":
-    hiddenimports += [
-        "webview.platforms.edgechromium",
-        "webview.platforms.mshtml",
-        "webview.platforms.win32",
-        "webview.platforms.winforms",
-        "pythonnet",
-        "clr_loader",
-    ]
-    excludes += [
-        "gi", "qtpy", "PyQt5", "PyQt6", "PySide2", "PySide6",
-        "webview.platforms.gtk", "webview.platforms.qt",
-        "webview.platforms.cef", "webview.platforms.cocoa",
-    ]
-else:
-    hiddenimports += [
-        "webview.platforms.gtk",
-        "webview.platforms.qt",
-    ]
-    excludes += [
-        "webview.platforms.win32", "webview.platforms.winforms",
-        "webview.platforms.edgechromium", "webview.platforms.mshtml",
-        "webview.platforms.cef", "webview.platforms.cocoa",
-    ]
 
 # pywebview 自带 PyInstaller hook，负责收集 js/lib 资源。
 _webview_base, _webview_dir = get_package_paths("webview")

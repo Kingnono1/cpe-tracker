@@ -1,12 +1,11 @@
-CPE 实时路测轨迹追踪系统  v2.7  使用说明
+CPE 实时路测轨迹追踪系统  v2.7  使用说明（Windows）
 ==================================================
 
 一、怎么启动
   Windows    : 双击 run_desktop.bat
-  Linux/macOS: 在本目录执行   ./launchers/linux/run_desktop.sh
   桌面模式需要 Python 3.11+ 和 pywebview；首次使用按第十节安装依赖。
   如果使用 release 里的 CPE-Tracker.exe，则不需要安装 Python。
-  桌面模式会直接打开独立窗口；旧浏览器模式才会打开 http://127.0.0.1:8080
+  桌面模式会直接打开独立窗口。
 
 二、不接设备也能用
   默认就是「模拟数据源」，不需要 CPE、不需要外网，打开就能看到完整界面和轨迹效果。
@@ -38,25 +37,23 @@ CPE 实时路测轨迹追踪系统  v2.7  使用说明
   注意：断网首次打开时地图是空白的，因为没有本地底图、在线源也连不上；
         请先在有网时把要去的片区下好。
   命令行批量补（可选，一般界面操作就够）：
-    ./scripts/download_tiles.py --center 31.87,118.82 --tiers 120:12-14,30:15-17
-    ./scripts/link_offline_tiles.sh        # 命令行下载的要跑一次；界面下载不用
+    python scripts\download_tiles.py --center 31.87,118.82 --tiers 120:12-14,30:15-17
 
 六、数据存在哪
-  data/cell_data.db    轨迹数据库（SQLite）
-  data/*.csv           按「设备+时间」导出的原始数据
-  logs/tracker.log     运行日志 —— 连不上设备时先看这里
+  安装版：%LOCALAPPDATA%\CPE-Tracker\data\cell_data.db
+  便携版：exe 旁边 data\cell_data.db
+  开发模式：cpe_tracker\data_dev\data\cell_data.db
+  日志：同上目录下的 logs\tracker.log
 
 七、常见问题
   1) 提示端口被占用（8080 already in use）
      上一次没关干净。关掉窗口重开，或换端口：
-       Linux   : PORT=8081 ./launchers/linux/run_browser.sh
-       Windows : set PORT=8081 && launchers\windows\run_browser.bat
+       Windows : set PORT=8081 && run_desktop.bat
   2) 提示找不到 Python 或版本太低
      需要 Python 3.11 以上。Windows 安装时务必勾选 "Add Python to PATH"。
   3) 装依赖时报「设备上没有空间」
-     临时目录所在分区满了（有些系统 /tmp 很小）。Linux 可指定：
-       export TMPDIR=/有空间的目录
-  4) 浏览器一直转圈打不开
+     确保 %TEMP% 所在分区有足够空间。
+  4) 桌面窗口一直不出来
      先等 2 秒；超过 10 秒仍打不开，看 logs/tracker.log 里有没有「服务就绪」。
   5) 地图一片灰色/空白
      先看左栏「底图源」是不是选到了「本地」；本包没有内置底图时，
@@ -82,8 +79,6 @@ CPE 实时路测轨迹追踪系统  v2.7  使用说明
 
 十、桌面窗口模式（无浏览器地址栏）
   Windows : 双击 run_desktop.bat
-  调试    : 运行 launchers\windows\run_desktop_debug.bat，能看到完整报错
-  Linux   : ./launchers/linux/run_desktop.sh
-  依赖    : python3 -m pip install pywebview
-            sudo apt install python3-gi gir1.2-webkit2-4.0
+  调试    : 运行 launchers\run_desktop_debug.bat，能看到完整报错
+  依赖    : python -m pip install pywebview
   说明    : 仍然是原来的界面，只是包在独立窗口里；关闭窗口即停止本次服务。

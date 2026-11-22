@@ -1,5 +1,7 @@
 # Codex 开发与发布指南
 
+当前开发与发布范围：**Windows only**。
+
 ## 1. Codex 会自动读什么
 
 在本仓库打开 Codex 后，优先读：

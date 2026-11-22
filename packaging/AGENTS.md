@@ -15,7 +15,7 @@ scripts/build.py
 - 只做 one-folder，不做 one-file。
 - spec 必须包含 `web/`、`assets/`、`VERSION`。
 - 不要用 `collect_all` 全量收集；按需 hidden imports + 官方 hook。
-- Windows 只保留 edgechromium/winforms/mshtml/win32 后端；Linux 只保留 gtk/qt。
+- 只保留 Windows 后端：edgechromium/winforms/mshtml/win32。
 - Inno Setup 的 `AppId` 不得随意修改。
 - 版本号只从 `VERSION` 读取，通过 `/DAppVersion=` 传入。
 - 安装器只写 `{app}`；用户数据由程序写到 `%LOCALAPPDATA%`。

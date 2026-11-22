@@ -141,7 +141,7 @@ web/            前端
 assets/         图标
 packaging/      PyInstaller + Inno Setup
 scripts/        构建与瓦片脚本（legacy/ 为旧脚本）
-launchers/      Linux/调试/旧浏览器启动脚本
+launchers/      Windows 桌面调试脚本
 docs/           文档
 tests/          测试
 .vscode/        VS Code 任务与调试配置

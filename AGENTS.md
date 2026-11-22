@@ -23,10 +23,6 @@
 run_dev.bat
 ```
 
-```bash
-./launchers/linux/run_dev.sh
-```
-
 - 设置 `CPE_DEV=1`；
 - 使用 `uvicorn --reload --reload-dir src`；
 - 后端改 `src/app/*.py` 自动重载；
@@ -38,11 +34,7 @@ run_dev.bat
 
 ```bat
 run_desktop.bat
-launchers\windows\run_desktop_debug.bat
-```
-
-```bash
-./launchers/linux/run_desktop.sh
+launchers\run_desktop_debug.bat
 ```
 
 - `src/app/desktop.py` 在后台线程跑 uvicorn，主线程开 pywebview；
@@ -91,7 +83,7 @@ python scripts/build.py --no-installer --zip
 | `web/` | 原生 JS 前端、Canvas 地图引擎、样式 |
 | `assets/` | 图标（png/ico） |
 | `packaging/` | PyInstaller spec、Inno Setup 脚本 |
-| `launchers/` | Linux / 调试 / 旧浏览器启动脚本 |
+| `launchers/` | Windows 桌面调试脚本 |
 | `scripts/` | 构建、瓦片下载、打包辅助脚本 |
 | `tests/` | 单元测试 |
 | `docs/` | 分析、流程、桌面窗口、Codex 指南 |
@@ -116,7 +108,6 @@ env_path()    data_root()/.env
 | 开发 | `cpe_tracker/data_dev/` |
 | 便携 | exe 旁边（存在 `portable.flag`） |
 | 安装 | `%LOCALAPPDATA%\CPE-Tracker` |
-| Linux | `~/.local/share/cpe-tracker` |
 
 **禁止**把数据写进 `C:\Program Files` 或 PyInstaller 的 `_internal`。
 **禁止**提交 `data/`、`data_dev/`、`logs/`、`tiles/`、`.env`。
@@ -208,7 +199,7 @@ PYTHONPATH=src python -m pytest -q
 ```text
 开发：      run_dev.bat
 桌面：      run_desktop.bat
-桌面调试：  launchers\windows\run_desktop_debug.bat
+桌面调试：  launchers\run_desktop_debug.bat
 测试：      python -m pytest -q
 便携版：    python scripts/build.py --no-installer --zip
 安装包：    build_installer.bat

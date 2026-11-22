@@ -2,6 +2,8 @@
 
 本地优先的 CPE 路测工具：采集 RSRP/SINR/经纬度，按信号质量绘制红绿轨迹，按会话导出完整 CSV。
 
+当前开发与发布范围：**Windows only**。
+
 ## 开发模式
 
 ```bat
@@ -10,12 +12,6 @@ run_dev.bat
 
 Codex 协作规则见 `AGENTS.md`；更完整的开发/发布说明见
 `docs/05-Codex开发与发布指南.md`；VS Code 操作见 `docs/06-VSCode开发指南.md`。
-
-或 Linux/macOS：
-
-```bash
-./launchers/linux/run_dev.sh
-```
 
 - 后端：`uvicorn --reload`，改 `src/app/*.py` 自动重载；
 - 前端：改 `web/` 后刷新浏览器；
@@ -31,13 +27,7 @@ run_desktop.bat
 独立窗口，无浏览器地址栏。调试用：
 
 ```bat
-launchers\windows\run_desktop_debug.bat
-```
-
-Linux/macOS：
-
-```bash
-./launchers/linux/run_desktop.sh
+launchers\run_desktop_debug.bat
 ```
 
 界面顶栏会显示当前运行模式：`开发模式` / `源码桌面` / `便携版` / `发布版`；
@@ -84,7 +74,7 @@ src/app/          后端
 web/              前端
 assets/           图标
 packaging/        PyInstaller spec + Inno Setup 脚本
-launchers/        Linux / 调试 / 旧浏览器启动脚本
+launchers/        Windows 桌面调试脚本
 scripts/build.py  一键构建
 docs/             使用、Codex、VS Code 文档
 .vscode/          任务、调试、推荐扩展

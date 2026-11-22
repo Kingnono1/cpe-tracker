@@ -47,8 +47,7 @@ def data_root() -> Path:
     2. CPE_DEV=1 -> 项目内 data_dev/
     3. 便携模式 -> exe 所在目录
     4. Windows -> %LOCALAPPDATA%\\CPE-Tracker
-    5. macOS -> ~/Library/Application Support/CPE-Tracker
-    6. Linux -> $XDG_DATA_HOME/cpe-tracker 或 ~/.local/share/cpe-tracker
+    5. 非 Windows 仅保留兜底路径（当前不支持）
     """
     env = os.environ.get("CPE_DATA_DIR")
     if env:
@@ -63,11 +62,8 @@ def data_root() -> Path:
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
         return base / APP_NAME
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / APP_NAME
 
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "cpe-tracker"
+    return Path.home() / ".cpe-tracker"
 
 
 def env_path() -> Path:
@@ -84,7 +80,7 @@ def runtime_mode() -> str:
     """当前运行模式，用于界面徽标和日志。
 
     Returns:
-        dev       : CPE_DEV=1，run_dev.bat/run_dev.sh
+        dev       : CPE_DEV=1，run_dev.bat
         source    : 源码运行，例如 run_desktop.bat
         portable  : PyInstaller 便携版（exe 旁有 portable.flag）
         packaged  : PyInstaller/安装版
