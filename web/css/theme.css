@@ -614,7 +614,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
 .zoom-ctrl {
   position: absolute;
   right: calc(14px + 268px + 14px);   /* 右栏左侧，不再压住面板 */
-  bottom: calc(22px + var(--ticker-h));
+  bottom: 14px;                        /* 贴地图右下角 */
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
@@ -648,7 +648,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
 .scalebar {
   position: absolute;
   right: calc(14px + 268px + 54px);
-  bottom: calc(26px + var(--ticker-h));
+  bottom: 26px;
   z-index: 20;
   font-size: 10.5px;
   color: var(--text-2);
@@ -774,8 +774,8 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
   #ctrlPanel { width: 226px; }
   .dock { width: 230px; }
   .dock-right { bottom: calc(14px + var(--ticker-h)); }
-  .zoom-ctrl { right: 258px; }
-  .scalebar { right: 298px; }
+  .zoom-ctrl { right: 258px; bottom: calc(14px + var(--ticker-h)); }
+  .scalebar { right: 298px; bottom: calc(26px + var(--ticker-h)); }
   .statusbar { flex-wrap: wrap; max-width: calc(100vw - 28px); }
   .brand .title { display: none; }
   .ticker { width: auto; right: 14px; }
