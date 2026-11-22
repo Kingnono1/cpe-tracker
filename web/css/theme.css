@@ -432,6 +432,16 @@ select:focus, input:focus {
   border: 1px solid rgba(0, 0, 0, .07);
 }
 
+/* 不通过：虚线色块，与地图上的虚线段一致，红绿色弱也能分辨 */
+.legend-row .swatch.dash {
+  background: none !important;
+  border: none;
+  border-top: 4px dashed currentColor;
+  border-radius: 0;
+  height: 0;
+  align-self: center;
+}
+
 .legend-row .val {
   margin-left: auto;
   font-family: var(--mono);

@@ -169,14 +169,15 @@
   function buildLegend(mode) {
     if (mode === 'status') {
       var rows = [
-        [PASS_COLOR, '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin + ' dB'],
-        [FAIL_COLOR, '不通过：RSRP < ' + state.passRsrpMin + ' dBm 或 SINR < ' + state.passSinrMin + ' dB'],
-        [UNKNOWN_COLOR, '无信号数据']
+        [PASS_COLOR, '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin + ' dB', ''],
+        [FAIL_COLOR, '不通过：RSRP < ' + state.passRsrpMin + ' dBm 或 SINR < ' + state.passSinrMin + ' dB', ' dash'],
+        [UNKNOWN_COLOR, '无信号数据', '']
       ];
       var html = '';
       for (var j = 0; j < rows.length; j++) {
-        html += '<div class="legend-row"><span class="swatch" style="background:' +
-          rows[j][0] + '"></span><span>' + rows[j][1] + '</span></div>';
+        html += '<div class="legend-row"><span class="swatch' + rows[j][2] +
+          '" style="background:' + rows[j][0] + ';color:' + rows[j][0] +
+          '"></span><span>' + rows[j][1] + '</span></div>';
       }
       $('legendBody').innerHTML = html;
       $('legendTitle').textContent = '通过 / 不通过';
@@ -212,8 +213,25 @@
     $('stTime').textContent = p.t || '—';
 
     var r = $('stRsrp'), s = $('stSinr');
-    r.className = 'v ' + ((p.rsrp != null) ? (p.rsrp >= -90 ? 'good' : (p.rsrp < state.weakAlarm ? 'bad' : '')) : '');
-    s.className = 'v ' + ((p.sinr != null) ? (p.sinr >= 10 ? 'good' : (p.sinr < -5 ? 'bad' : '')) : '');
+    // 与轨迹着色用同一套门限，避免状态栏显示“好”而地图上却是红色
+    r.className = 'v ' + ((p.rsrp != null) ? (p.rsrp >= state.passRsrpMin ? 'good' : (p.rsrp < state.weakAlarm ? 'bad' : '')) : '');
+    s.className = 'v ' + ((p.sinr != null) ? (p.sinr >= state.passSinrMin ? 'good' : (p.sinr < -5 ? 'bad' : '')) : '');
+
+    // 整体质量：符号 + 文字 + 颜色三重编码，不单纯依赖红绿
+    var q = $('stQuality');
+    if (q) {
+      if (p.rsrp == null && p.sinr == null) {
+        q.textContent = '—';
+        q.className = 'v';
+      } else if ((p.rsrp != null && p.rsrp < state.passRsrpMin) ||
+                 (p.sinr != null && p.sinr < state.passSinrMin)) {
+        q.textContent = '✕ 不通过';
+        q.className = 'v bad';
+      } else {
+        q.textContent = '✓ 通过';
+        q.className = 'v good';
+      }
+    }
   }
 
   function updateEmpty() {
@@ -984,7 +1002,7 @@
     engine = new MapEngine($('mapCanvas'), {
       lon: FALLBACK_CFG.map_default_center_lon, lat: FALLBACK_CFG.map_default_center_lat, zoom: 15,
       storeCrs: state.storeCrs, colorOf: colorOf, segmentColorOf: segmentColorOf,
-      colorMode: state.colorMode
+      colorMode: state.colorMode, failColor: FAIL_COLOR
     });
     engine.showGridOverlay = true; // 瓦片底图之上叠一层淡网格，离线也读得出坐标
     bindEngine();

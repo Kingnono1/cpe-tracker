@@ -43,6 +43,8 @@
     this.colorMode = 'rsrp';
     this.colorOf = opts.colorOf || function () { return '#2563eb'; };
     this.segmentColorOf = opts.segmentColorOf || null;
+    // 不达标线段的颜色：叠加虚线，避免只靠红/绿区分（红绿色弱也能分辨）
+    this.failColor = opts.failColor || null;
     this.showLine = true;
     this.showPoints = true;
     this.followLatest = true;
@@ -616,6 +618,7 @@
     // --- 连线：按质量分段着色；同一颜色的线段一次 stroke，避免频繁切换样式
     if (this.showLine && pts.length > 1) {
       var segments = {};
+      var allSegs = []; // 同一批线段，先画一层描边提升与底图的对比度
       for (i = 1; i < pts.length; i++) {
         var a = pts[i - 1], b = pts[i];
         if (this._isGap(a, b)) continue;
@@ -625,15 +628,33 @@
         var x1 = a._wx * s + ox, y1 = a._wy * s + oy;
         var x2 = b._wx * s + ox, y2 = b._wy * s + oy;
         (segments[color] = segments[color] || []).push(x1, y1, x2, y2);
+        allSegs.push(x1, y1, x2, y2);
       }
 
       ctx.save();
-      ctx.lineWidth = 3.5;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
+
+      // 1) 描边：深色半透明细边，浅色和深色底图上都能看清轨迹
+      if (allSegs.length) {
+        ctx.setLineDash([]);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(15,23,42,.22)';
+        ctx.beginPath();
+        for (i = 0; i < allSegs.length; i += 4) {
+          ctx.moveTo(allSegs[i], allSegs[i + 1]);
+          ctx.lineTo(allSegs[i + 2], allSegs[i + 3]);
+        }
+        ctx.stroke();
+      }
+
+      // 2) 彩色线：不通过段落用虚线，不只依赖红/绿
       for (var segColor in segments) {
         if (!Object.prototype.hasOwnProperty.call(segments, segColor)) continue;
         var arr = segments[segColor];
+        var isFail = this.failColor && segColor === this.failColor;
+        ctx.setLineDash(isFail ? [7, 5] : []);
+        ctx.lineWidth = isFail ? 4 : 3.5;
         ctx.strokeStyle = segColor;
         ctx.beginPath();
         for (i = 0; i < arr.length; i += 4) {
