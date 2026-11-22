@@ -8,6 +8,9 @@
 run_dev.bat
 ```
 
+Codex 协作规则见 `AGENTS.md`；更完整的开发/发布说明见
+`docs/05-Codex开发与发布指南.md`。
+
 或 Linux/macOS：
 
 ```bash
