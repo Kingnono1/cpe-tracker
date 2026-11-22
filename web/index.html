@@ -7,7 +7,7 @@
   <title>CPE 实时路测轨迹追踪系统 v2.7</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261122c" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261122d" />
 </head>
 
 <body>
@@ -207,6 +207,27 @@
       </section>
     </div>
 
+    <!-- -------------------------- 最新采样滚动栏 -------------------------- -->
+    <section class="ticker" id="ticker">
+      <div class="ticker-head">
+        <span class="tk-title">最新采样</span>
+        <span class="tk-hint" id="tickerHint">等待数据</span>
+        <button class="tk-toggle" id="btnTicker" title="折叠/展开最新采样">▼</button>
+      </div>
+      <div class="ticker-body" id="tickerBody">
+        <div class="tk-row tk-colhead">
+          <span class="tk-q">质量</span>
+          <span class="tk-t">时间</span>
+          <span class="tk-rsrp">RSRP</span>
+          <span class="tk-sinr">SINR</span>
+          <span class="tk-rsrq">RSRQ</span>
+          <span class="tk-pci">PCI</span>
+          <span class="tk-lon">经度</span>
+          <span class="tk-lat">纬度</span>
+        </div>
+      </div>
+    </section>
+
     <!-- -------------------------- 状态栏 -------------------------- -->
     <div class="statusbar">
       <div class="stat"><span class="k">质量</span><span class="v" id="stQuality">—</span></div>
@@ -240,9 +261,9 @@
     <div class="toasts" id="toasts"></div>
   </div>
 
-  <script src="/static/js/coord.js?v=20261122c"></script>
-  <script src="/static/js/map-engine.js?v=20261122c"></script>
-  <script src="/static/js/app.js?v=20261122c"></script>
+  <script src="/static/js/coord.js?v=20261122d"></script>
+  <script src="/static/js/map-engine.js?v=20261122d"></script>
+  <script src="/static/js/app.js?v=20261122d"></script>
 </body>
 
 </html>

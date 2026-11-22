@@ -297,6 +297,79 @@
   }
 
   /* ================================================================
+     最新采样滚动栏：只保留最近 5 条，字段与导出的 CSV 一致
+     ================================================================ */
+  var TICKER_MAX = 5;
+
+  function fmtTickTime(t) {
+    if (!t) return '—';
+    var s = String(t);
+    var i = s.indexOf('T');
+    return i >= 0 ? s.slice(i + 1, i + 9) : s;
+  }
+
+  function fmtTickNum(v) {
+    return (v == null) ? '—' : String(v);
+  }
+
+  function tickerCell(cls, text) {
+    var el = document.createElement('span');
+    el.className = cls;
+    el.textContent = text;
+    return el;
+  }
+
+  function buildTickerRow(p) {
+    var unknown = (p.rsrp == null && p.sinr == null) || p.valid === false;
+    var rsrpBad = p.rsrp != null && p.rsrp < state.passRsrpMin;
+    var sinrBad = p.sinr != null && p.sinr < state.passSinrMin;
+    var bad = !unknown && (rsrpBad || sinrBad);
+
+    var row = document.createElement('div');
+    row.className = 'tk-row ' + (unknown ? 'unknown' : (bad ? 'fail' : 'pass'));
+    if (p.t) row.title = p.t;
+
+    row.appendChild(tickerCell('tk-q', unknown ? '·' : (bad ? '✕' : '✓')));
+    row.appendChild(tickerCell('tk-t', fmtTickTime(p.t)));
+    row.appendChild(tickerCell(
+      'tk-rsrp' + (rsrpBad ? ' bad' : (p.rsrp != null ? ' good' : '')), fmtTickNum(p.rsrp)));
+    row.appendChild(tickerCell(
+      'tk-sinr' + (sinrBad ? ' bad' : (p.sinr != null ? ' good' : '')), fmtTickNum(p.sinr)));
+    row.appendChild(tickerCell('tk-rsrq', fmtTickNum(p.rsrq)));
+    row.appendChild(tickerCell('tk-pci', fmtTickNum(p.pci)));
+    row.appendChild(tickerCell('tk-lon', fmtTickCoord(p.lon)));
+    row.appendChild(tickerCell('tk-lat', fmtTickCoord(p.lat)));
+    return row;
+  }
+
+  function fmtTickCoord(v) {
+    if (v == null) return '—';
+    return (typeof v === 'number' && isFinite(v)) ? v.toFixed(6) : String(v);
+  }
+
+  function clearTicker() {
+    var body = $('tickerBody');
+    if (!body) return;
+    while (body.children.length > 1) body.removeChild(body.lastElementChild);
+    $('tickerHint').textContent = '等待数据';
+  }
+
+  function pushTicker(p) {
+    var body = $('tickerBody');
+    if (!body) return;
+    // 新点插在表头之后，最旧的从底部溢出
+    body.insertBefore(buildTickerRow(p), body.children[1] || null);
+    while (body.children.length > TICKER_MAX + 1) body.removeChild(body.lastElementChild);
+    $('tickerHint').textContent = '更新于 ' + fmtTickTime(p.t);
+  }
+
+  function resetTicker(points) {
+    clearTicker();
+    var start = Math.max(0, points.length - TICKER_MAX);
+    for (var i = start; i < points.length; i++) pushTicker(points[i]);
+  }
+
+  /* ================================================================
      数据接入
      ================================================================ */
   function onPoint(p) {
@@ -315,6 +388,7 @@
       state.lastPt = p;
     }
     updateStatusBar(p);
+    pushTicker(p);
     if (valid) checkWeak(p);
     updateEmpty();
   }
@@ -323,6 +397,7 @@
     // 开机待机：没有会话就不回填上一次的轨迹，避免看起来像正在采集
     if (!state.sessionId) {
       engine.clear();
+      clearTicker();
       state.lastPt = null;
       state.totalDist = 0;
       updateStatusBar({ rsrp: null, sinr: null, pci: null, t: null });
@@ -351,6 +426,7 @@
           }
           var last = d.points[d.points.length - 1];
           updateStatusBar(last);
+          resetTicker(d.points);
           updateEmpty();
         }
       })
@@ -703,6 +779,7 @@
     postJson(BASE + '/session/start', { name: '' })
       .then(function (s) {
         engine.clear();
+        clearTicker();
         state.lastPt = null;
         state.totalDist = 0;
         state.weakActive = false;
@@ -813,6 +890,9 @@
       updateFollowBtn(engine.followLatest);
     });
     $('btnLocate').addEventListener('click', locateMe);
+    $('btnTicker').addEventListener('click', function () {
+      document.body.classList.toggle('ticker-collapsed');
+    });
     $('btnLine').addEventListener('click', function () {
       engine.showLine = !engine.showLine;
       engine.invalidate();
@@ -822,6 +902,7 @@
     $('btnFit').addEventListener('click', function () { engine.fitPoints(); });
     $('btnClear').addEventListener('click', function () {
       engine.clear();
+      clearTicker();
       state.lastPt = null; state.totalDist = 0;
       updateStatusBar({ rsrp: null, sinr: null, pci: null, t: null });
       updateEmpty();
