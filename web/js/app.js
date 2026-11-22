@@ -169,18 +169,20 @@
   function buildLegend(mode) {
     if (mode === 'status') {
       var rows = [
-        [PASS_COLOR, '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin + ' dB', ''],
-        [FAIL_COLOR, '不通过：RSRP < ' + state.passRsrpMin + ' dBm 或 SINR < ' + state.passSinrMin + ' dB', ' dash'],
-        [UNKNOWN_COLOR, '无信号数据', '']
+        [PASS_COLOR, '通过', '≥ ' + state.passRsrpMin + ' dBm · ≥ ' + state.passSinrMin + ' dB', ''],
+        [FAIL_COLOR, '不通过', '< ' + state.passRsrpMin + ' dBm 或 < ' + state.passSinrMin + ' dB', ' dash'],
+        [UNKNOWN_COLOR, '无数据', '', '']
       ];
       var html = '';
       for (var j = 0; j < rows.length; j++) {
-        html += '<div class="legend-row"><span class="swatch' + rows[j][2] +
+        html += '<div class="legend-row"><span class="swatch' + rows[j][3] +
           '" style="background:' + rows[j][0] + ';color:' + rows[j][0] +
-          '"></span><span>' + rows[j][1] + '</span></div>';
+          '"></span><span>' + rows[j][1] + '</span>' +
+          (rows[j][2] ? '<span class="val">' + rows[j][2] + '</span>' : '') +
+          '</div>';
       }
       $('legendBody').innerHTML = html;
-      $('legendTitle').textContent = '通过 / 不通过';
+      $('legendTitle').textContent = '图例 · 通过 / 不通过';
       return;
     }
     var th = state.thresholds[mode];
@@ -198,7 +200,7 @@
         PALETTE[i] + '"></span><span>' + labels[i] + '</span></div>';
     }
     $('legendBody').innerHTML = html;
-    $('legendTitle').textContent = (mode === 'rsrp' ? 'RSRP' : 'SINR') + ' 图例';
+    $('legendTitle').textContent = '图例 · ' + (mode === 'rsrp' ? 'RSRP' : 'SINR');
   }
 
   /* ================================================================

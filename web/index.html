@@ -7,7 +7,7 @@
   <title>CPE 实时路测轨迹追踪系统 v2.7</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261122h" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261122i" />
 </head>
 
 <body>
@@ -160,6 +160,11 @@
             </div>
           </div>
 
+          <div class="field">
+            <label id="legendTitle">图例</label>
+            <div class="legend-list" id="legendBody"></div>
+          </div>
+
           <!-- 需求②：默认 3 秒 -->
           <div class="field">
             <label>采集间隔</label>
@@ -200,14 +205,6 @@
         </div>
       </section>
     </div>
-
-    <!-- 图例：地图右上角浮层，默认收起，不占两侧面板高度 -->
-    <section class="panel collapsed" id="legendPanel">
-      <div class="panel-head" data-toggle="legendPanel">
-        <span>📶</span><span id="legendTitle">通过 / 不通过</span><span class="caret">▼</span>
-      </div>
-      <div class="panel-body" id="legendBody"></div>
-    </section>
 
     <!-- -------------------------- 最新采样滚动栏 -------------------------- -->
     <section class="ticker" id="ticker">
@@ -263,9 +260,9 @@
     <div class="toasts" id="toasts"></div>
   </div>
 
-  <script src="/static/js/coord.js?v=20261122h"></script>
-  <script src="/static/js/map-engine.js?v=20261122h"></script>
-  <script src="/static/js/app.js?v=20261122h"></script>
+  <script src="/static/js/coord.js?v=20261122i"></script>
+  <script src="/static/js/map-engine.js?v=20261122i"></script>
+  <script src="/static/js/app.js?v=20261122i"></script>
 </body>
 
 </html>
