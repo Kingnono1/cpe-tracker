@@ -270,6 +270,14 @@ select:focus, input:focus {
 
 .panel-body { padding: 11px 12px; }
 
+/* 图例浮层：贴在地图右上角，默认收起，不占左右面板的高度 */
+#legendPanel {
+  top: 54px;
+  right: calc(14px + 268px + 14px);
+  width: 236px;
+  z-index: 18;
+}
+
 /* 左右两栏：左＝地图，右＝设备与数据。
    用「栏」而不是各自绝对定位，两个面板才能自动上下排列、互不重叠。 */
 .dock {
