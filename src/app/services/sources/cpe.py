@@ -1,0 +1,312 @@
+"""CPE 设备数据源（HTTP 轮询）。
+
+相比旧版的改进：
+- requests 同步阻塞 -> httpx 异步，GPS 与 LTE 两个接口并发抓取，单轮耗时减半。
+- 会话失效自动重新登录，不再靠外层 while 循环反复试探。
+- 所有异常收敛为 SourceError，由调度器统一做指数退避。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from datetime import datetime
+
+import httpx
+
+from app.config import CRS, GPS_PATTERN, Settings
+from app.models.track import TrackPoint
+from app.services.sources.base import DataSource, SourceError
+from app.utils.logging import logger
+
+_SESSION_COOKIE = "-goahead-session-"
+_SN_RE = re.compile(r'<tr id="tr_Serialno">.*?<td>(.*?)</td>', re.S)
+
+
+class CPESource(DataSource):
+    """对接 BetterLTE 系列 CPE 的 Web 接口。"""
+
+    name = "cpe"
+
+    def __init__(self, settings: Settings) -> None:
+        """初始化。
+
+        Args:
+            settings: 全局配置，提供设备地址与接口路径。
+        """
+        self._s = settings
+        self._client: httpx.AsyncClient | None = None
+        self._sn = "unknown_sn"
+        self._no_fix_streak = 0  # GPS 连续未定位次数，用于对外提示
+
+    @property
+    def device_sn(self) -> str:
+        """设备序列号，登录后才有真实值。"""
+        return self._sn
+
+    @property
+    def gps_no_fix_streak(self) -> int:
+        """GPS 连续未定位的采集轮次数，0 表示已定位。"""
+        return self._no_fix_streak
+
+    def _new_client(self) -> httpx.AsyncClient:
+        """创建带默认请求头的 HTTP 客户端。
+
+        注意 ``trust_env=False``：设备在本机网段（192.168.x.x），而系统/终端里
+        常配着 HTTP_PROXY 指向公司代理。httpx 默认读环境变量，请求会被代理接走，
+        表现为 404 / ReadError / 502，极易误判成「设备坏了」。内网设备一律直连。
+        """
+        return httpx.AsyncClient(
+            base_url=self._s.cpe_base_url,
+            timeout=self._s.cpe_timeout,
+            follow_redirects=True,
+            trust_env=False,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": self._s.cpe_referer,
+            },
+        )
+
+    async def probe(self) -> bool:
+        """探测设备是否在线。
+
+        只做一次短超时的 TCP+HTTP 触碰，不登录，用于 auto 模式选型。
+
+        Returns:
+            True 表示设备可达。
+        """
+        try:
+            async with httpx.AsyncClient(
+                base_url=self._s.cpe_base_url,
+                timeout=self._s.cpe_probe_timeout,
+                trust_env=False,
+            ) as c:
+                r = await c.get("/", follow_redirects=True)
+                return r.status_code < 500
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"CPE 探测失败: {e}")
+            return False
+
+    async def open(self) -> None:
+        """建立会话并登录，随后获取设备 SN。
+
+        Raises:
+            SourceError: 登录失败或设备不可达。
+        """
+        await self.close()
+        self._client = self._new_client()
+        await self._login()
+        self._sn = await self._fetch_sn()
+
+    async def _login(self) -> None:
+        """执行登录，校验会话 Cookie。
+
+        全过程打 ``[cpelogin]`` 日志：请求地址、表单字段、HTTP 状态、重定向链、
+        Cookie 收取情况。登录失败时给出可操作的排查结论，而不是一句笼统报错。
+
+        Raises:
+            SourceError: 密码未配置、请求失败或未拿到会话 Cookie。
+        """
+        assert self._client is not None
+        url = f"{self._s.cpe_base_url}{self._s.cpe_login_path}"
+        pwd = self._s.cpe_password_enc.strip()
+
+        logger.info(
+            f"[cpelogin] 开始登录 {url} | user={self._s.cpe_username} "
+            f"| 密文长度={len(pwd)} | 超时={self._s.cpe_login_timeout}s"
+        )
+
+        # 前置拦截：空密码是最高频的失败原因，提前给出可操作提示，不浪费一次请求
+        if not pwd:
+            raise SourceError(
+                "未配置 CPE 登录密码密文（CPE_PASSWORD_ENC 为空）。"
+                "请在项目根目录 .env 中设置 CPE_PASSWORD_ENC=<密文>；"
+                "旧版取值见 old_version/config.cfg 的 password_enc。"
+                "注意是设备登录页 JS 加密后的密文，不是明文密码。"
+            )
+
+        payload = {
+            "_csrf": "",
+            "language": "zhcn",
+            "encrypted": "true",
+            "betterlte_login_user": self._s.cpe_username,
+            "betterlte_login_pass": pwd,
+            "submit": "提 交",
+        }
+        logger.debug(f"[cpelogin] 表单字段: {list(payload)} | Referer={self._s.cpe_referer}")
+
+        t0 = time.perf_counter()
+        try:
+            r = await self._client.post(
+                self._s.cpe_login_path, data=payload, timeout=self._s.cpe_login_timeout
+            )
+        except httpx.HTTPError as e:
+            ms = (time.perf_counter() - t0) * 1000
+            logger.error(f"[cpelogin] ✗ 请求异常 {ms:.0f}ms — {type(e).__name__}: {e}")
+            raise SourceError(
+                f"登录请求失败（{type(e).__name__}）: {e}；"
+                f"请确认本机与 {self._s.cpe_host} 在同一网段且设备 Web 服务正常"
+            ) from e
+
+        ms = (time.perf_counter() - t0) * 1000
+        chain = " -> ".join(str(h.status_code) for h in r.history) or "无"
+        logger.info(
+            f"[cpelogin] HTTP {r.status_code} {ms:.0f}ms | 重定向链=[{chain}] | 落地={r.url}"
+        )
+
+        names = list(self._client.cookies.keys())
+        logger.info(f"[cpelogin] 收到 Cookie: {names or '无'}")
+
+        if _SESSION_COOKIE not in self._client.cookies:
+            reason = self._diagnose_login_failure(r)
+            logger.error(f"[cpelogin] ✗ 登录失败 — {reason}")
+            logger.error(f"[cpelogin]   响应片段: {r.text[:200]!r}")
+            raise SourceError(f"登录失败：{reason}")
+
+        logger.success(f"[cpelogin] ✓ 登录成功 @ {self._s.cpe_host}（{ms:.0f}ms）")
+
+    def _diagnose_login_failure(self, r: httpx.Response) -> str:
+        """根据登录响应推断失败原因。
+
+        Args:
+            r: 登录请求的响应
+
+        Returns:
+            一句可操作的失败原因描述。
+        """
+        if r.status_code >= 500:
+            return f"设备返回 HTTP {r.status_code}，设备侧 Web 服务异常"
+        if r.status_code == 404:
+            return f"登录接口 404，路径 {self._s.cpe_login_path} 与当前固件不符"
+        if r.status_code >= 400:
+            return f"设备拒绝请求 HTTP {r.status_code}"
+        body = r.text
+        # 未跳转到主页 = 设备把我们留在登录页，通常就是凭据不对
+        if not r.history:
+            return (
+                "未发生重定向且无会话 Cookie，设备仍停留在登录页——"
+                "密码密文很可能不正确或已失效"
+            )
+        if "UserLogin" in str(r.url) or "login" in str(r.url).lower():
+            return "被重定向回登录页，密码密文不正确"
+        if any(k in body for k in ("密码错误", "用户名或密码", "incorrect", "invalid")):
+            return "设备明确提示凭据错误，请核对 CPE_PASSWORD_ENC"
+        return (
+            "HTTP 正常但未下发会话 Cookie，可能设备已达最大登录会话数"
+            "（请退出设备 Web 页面其他登录，或重启设备后重试）"
+        )
+
+    async def _fetch_sn(self) -> str:
+        """抓取设备序列号。
+
+        Returns:
+            序列号；抓取失败返回 'unknown_sn'（不阻断采集）。
+        """
+        assert self._client is not None
+        try:
+            r = await self._client.get(self._s.cpe_sys_path)
+            r.raise_for_status()
+            if m := _SN_RE.search(r.text):
+                sn = m.group(1).strip()
+                logger.info(f"设备 SN: {sn}")
+                return sn
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"获取 SN 失败: {e}")
+        return "unknown_sn"
+
+    async def _get_json(self, path: str) -> dict:
+        """GET 一个 JSON 接口。
+
+        Args:
+            path: 接口路径
+
+        Returns:
+            解析后的字典。
+
+        Raises:
+            SourceError: 请求或解析失败。
+        """
+        assert self._client is not None
+        try:
+            r = await self._client.get(path)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:  # noqa: BLE001
+            raise SourceError(f"接口 {path} 请求失败: {e}") from e
+
+    async def read(self) -> TrackPoint | None:
+        """采集一个点。
+
+        Returns:
+            采样点；GPS 尚未定位时返回 None。
+
+        Raises:
+            SourceError: 会话失效或通信异常。
+        """
+        if self._client is None:
+            raise SourceError("会话未建立")
+
+        # 会话过期时自动重登，避免上层反复重建整个数据源
+        if _SESSION_COOKIE not in self._client.cookies:
+            logger.warning("会话 Cookie 丢失，重新登录")
+            await self._login()
+
+        # 两个接口互不依赖，并发抓取
+        gps_js, lte_js = await asyncio.gather(
+            self._get_json(self._s.cpe_gps_path),
+            self._get_json(self._s.cpe_lte_path),
+        )
+
+        gps_raw = (gps_js.get("data") or {}).get("GPS", "") or ""
+        m = GPS_PATTERN.search(gps_raw)
+        if not m:
+            # 设备连着但拿不到坐标，是最容易被误判成"程序坏了"的状态，必须让它可见。
+            # 首次与每 N 轮提示一次，避免 3 秒一条刷屏。
+            self._no_fix_streak += 1
+            if (
+                self._no_fix_streak == 1
+                or self._no_fix_streak % self._s.cpe_gps_notice_every == 0
+            ):
+                lte = lte_js.get("data") or {}
+                logger.warning(
+                    f"[cpegps] 设备未返回有效定位（GPS 字段={gps_raw!r}），"
+                    f"已连续 {self._no_fix_streak} 次。请确认 GPS 天线已接好并处于露天环境；"
+                    f"当前 LTE: RSRP={lte.get('RSRP') or 'N/A'} SINR={lte.get('SINR') or 'N/A'}"
+                )
+            return None
+
+        if self._no_fix_streak:
+            logger.success(f"[cpegps] ✓ GPS 已定位（此前连续 {self._no_fix_streak} 次未定位）")
+            self._no_fix_streak = 0
+
+        lon = abs(float(m.group("lon")))
+        lat = abs(float(m.group("lat")))
+        if m.group("lon_dir") == "W":
+            lon = -lon
+        if m.group("lat_dir") == "S":
+            lat = -lat
+
+        d = lte_js.get("data") or {}
+        return TrackPoint(
+            timestamp=datetime.now(),
+            longitude=lon,
+            latitude=lat,
+            altitude=m.group("alt"),
+            pci=d.get("PCI"),
+            freq=d.get("FREQ"),
+            rsrp=d.get("RSRP"),
+            sinr=d.get("SINR"),
+            rsrq=d.get("RSRQ"),
+            rssi=d.get("RSSI"),
+            device_sn=self._sn,
+            device_type="CPE",
+            crs=CRS.WGS84,  # 设备输出的是 GPS 原始坐标
+        )
+
+    async def close(self) -> None:
+        """关闭 HTTP 客户端。可重复调用。"""
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None

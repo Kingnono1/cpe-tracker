@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>CPE 实时路测轨迹追踪系统 v2.7</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261119c" />
+</head>
+
+<body>
+
+  <!-- ============================== 顶栏 ============================== -->
+  <header class="header">
+    <div class="brand">
+      <div class="logo">📡</div>
+      <span class="title">CPE 实时路测轨迹追踪</span>
+      <span class="ver">v2.7</span>
+    </div>
+
+    <div class="header-spacer"></div>
+
+    <div class="badges">
+      <span class="badge" id="badgeWs" title="与后端的实时推送通道">
+        <span class="dot"></span><span class="txt">连接中</span>
+      </span>
+      <span class="badge" id="badgeSource" title="当前采集数据源">
+        <span class="dot"></span><span class="txt">数据源</span>
+      </span>
+      <span class="badge" id="badgeNet" title="外网可达性，离线不影响使用">
+        <span class="dot"></span><span class="txt">网络</span>
+      </span>
+    </div>
+
+    <button class="btn" id="btnPause" title="暂停或恢复数据采集">⏸ 暂停采集</button>
+    <button class="btn icon" id="btnPanel" title="折叠/展开控制面板">☰</button>
+  </header>
+
+  <!-- ============================== 主舞台 ============================== -->
+  <div class="stage">
+    <canvas id="mapCanvas"></canvas>
+
+    <div class="empty" id="emptyHint">
+      <div class="icon">🛰️</div>
+      <div class="txt">等待采集数据…</div>
+    </div>
+
+    <!-- -------------------------- 左栏：地图 -------------------------- -->
+    <div class="dock dock-left">
+      <section class="panel" id="ctrlPanel">
+        <div class="panel-head" data-toggle="ctrlPanel">
+          <span>🗺️</span><span>地图</span><span class="caret">▼</span>
+        </div>
+        <div class="panel-body">
+
+          <!-- 需求④：本地/联网地图切换 -->
+          <div class="field">
+            <label>底图源</label>
+            <select id="selMapSource"></select>
+            <div class="row" style="margin-top:6px">
+              <button class="btn" id="btnProbeNet" title="重新检测外网连接">🔄 检测网络</button>
+              <button class="btn" id="btnFit" title="缩放到全部轨迹">⛶ 适配视野</button>
+            </div>
+            <div class="hint" id="mapSourceHint">—</div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- 地图很大，全国铺到街道级不可能预置，所以做成「看到哪片下哪片」 -->
+          <div class="field tile-dl" id="tileDlForm">
+            <label>离线地图 <span class="tag-new">NEW</span></label>
+            <div class="dl-center" id="tileDlCenter">中心 —</div>
+            <div class="row">
+              <select id="selDlRadius" title="以当前地图中心为圆心，向四周扩展这个半径">
+                <option value="2">半径 2 km</option>
+                <option value="5" selected>半径 5 km</option>
+                <option value="10">半径 10 km</option>
+                <option value="20">半径 20 km</option>
+                <option value="30">半径 30 km</option>
+                <option value="50">半径 50 km</option>
+              </select>
+              <select id="selDlZoom" title="级别越高越细，体积也越大">
+                <option value="12-14">概览 z12-14</option>
+                <option value="13-16">路测 z13-16</option>
+                <option value="14-17" selected>详细 z14-17</option>
+                <option value="15-18">最细 z15-18</option>
+              </select>
+            </div>
+            <div class="row">
+              <button class="btn" id="btnTileDl" title="把当前中心这片区域的瓦片存到本地">⬇ 下载这片</button>
+              <button class="btn fixed" id="btnTileDlStop" disabled title="停止当前下载">⏹ 停止</button>
+            </div>
+            <div class="progress" id="tileDlProgWrap" hidden>
+              <div class="progress-bar" id="tileDlProg"></div>
+            </div>
+            <div class="hint" id="tileDlHint">把地图拖到项目位置，再点下载</div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="field">
+            <label>视图</label>
+            <div class="row">
+              <button class="btn" id="btnFollow" title="地图自动跟随最新采样点">🎯 跟随中</button>
+              <button class="btn" id="btnLine" title="显示/隐藏轨迹连线">〰️ 连线</button>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <section class="panel" id="legendPanel">
+        <div class="panel-head" data-toggle="legendPanel">
+          <span>📶</span><span id="legendTitle">RSRP 图例</span><span class="caret">▼</span>
+        </div>
+        <div class="panel-body" id="legendBody"></div>
+      </section>
+    </div>
+
+    <!-- -------------------------- 右栏：设备与数据 -------------------------- -->
+    <div class="dock dock-right">
+      <section class="panel" id="toolPanel">
+        <div class="panel-head" data-toggle="toolPanel">
+          <span>📡</span><span>设备与数据</span><span class="caret">▼</span>
+        </div>
+        <div class="panel-body">
+
+          <!-- 先定「数据从哪来」，再配具体设备参数 -->
+          <div class="field">
+            <label>数据源</label>
+            <div class="seg" id="segSource">
+              <button data-src="auto" class="active">自动</button>
+              <button data-src="cpe">CPE 设备</button>
+              <button data-src="mock">模拟</button>
+            </div>
+            <div class="hint">无设备或无外网时，「自动」会回落到模拟数据源</div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- 现场换设备 / 换网段时直接在这里改，不用再动 .env -->
+          <div class="field cpe-form" id="cpeForm">
+            <label>CPE 连接 <span class="tag-new">NEW</span></label>
+            <input type="text" id="cpeHost" placeholder="设备 IP，如 192.168.8.1" autocomplete="off" spellcheck="false" />
+            <input type="text" id="cpeUser" placeholder="登录账号" autocomplete="off" spellcheck="false" />
+            <input type="password" id="cpePass" placeholder="登录密码（填明文）" autocomplete="new-password" />
+            <div class="row">
+              <button class="btn" id="btnCpeConnect" title="保存参数并连接该设备">🔌 连接设备</button>
+              <button class="btn fixed" id="btnCpeTest" title="只验证能否登录，不切换数据源">🩺 测试</button>
+            </div>
+            <div class="hint" id="cpeHint">正在读取配置…</div>
+            <div class="note">密码填设备网页登录的<b>明文</b>，后端自动加密保存</div>
+          </div>
+
+          <div class="field">
+            <label>着色指标</label>
+            <div class="seg" id="segMode">
+              <button data-mode="status" class="active">通过/不通过</button>
+              <button data-mode="rsrp">RSRP</button>
+              <button data-mode="sinr">SINR</button>
+            </div>
+          </div>
+
+          <!-- 需求②：默认 3 秒 -->
+          <div class="field">
+            <label>采集间隔</label>
+            <select id="selInterval">
+              <option value="1" selected>1 秒（默认）</option>
+              <option value="2">2 秒</option>
+              <option value="3">3 秒</option>
+              <option value="5">5 秒</option>
+              <option value="10">10 秒</option>
+              <option value="30">30 秒</option>
+              <option value="60">1 分钟</option>
+            </select>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="field">
+            <label>路测会话</label>
+            <div class="row">
+              <button class="btn" id="btnStartSession" title="开始一次新的路测并清空画布">▶ 开始路测</button>
+              <button class="btn fixed" id="btnStopSession" disabled title="结束当前路测并暂停采集">■ 结束路测</button>
+            </div>
+            <div class="hint" id="sessionHint">正在读取会话…</div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="field">
+            <label>数据</label>
+            <div class="row">
+              <button class="btn" id="btnImport" title="导入 CSV 轨迹文件">📂 导入</button>
+              <button class="btn" id="btnExport" title="导出当前历史数据">💾 导出</button>
+              <button class="btn danger fixed" id="btnClear" title="清空画布上的轨迹">🗑</button>
+            </div>
+            <input type="file" id="csvFile" accept=".csv" />
+          </div>
+
+        </div>
+      </section>
+    </div>
+
+    <!-- -------------------------- 状态栏 -------------------------- -->
+    <div class="statusbar">
+      <div class="stat"><span class="k">采样点</span><span class="v" id="stCount">0</span></div>
+      <div class="stat"><span class="k">里程</span><span class="v" id="stDist">0 m</span></div>
+      <div class="stat"><span class="k">RSRP</span><span class="v" id="stRsrp">—</span></div>
+      <div class="stat"><span class="k">SINR</span><span class="v" id="stSinr">—</span></div>
+      <div class="stat"><span class="k">PCI</span><span class="v" id="stPci">—</span></div>
+      <div class="stat"><span class="k">更新</span><span class="v" id="stTime">—</span></div>
+    </div>
+
+    <!-- -------------------------- 缩放与比例尺 -------------------------- -->
+    <div class="zoom-ctrl">
+      <button id="btnZoomIn" title="放大">＋</button>
+      <button id="btnZoomOut" title="缩小">－</button>
+    </div>
+
+    <div class="scalebar" id="scaleBar">
+      <span id="scaleLabel">—</span>
+      <div class="bar" id="scaleBarLine" style="width:80px"></div>
+    </div>
+
+    <!-- -------------------------- 告警与提示 -------------------------- -->
+    <div class="alert" id="alertBar">
+      <span id="alertText"></span>
+      <span class="close" id="alertClose">×</span>
+    </div>
+
+    <div class="tip" id="tooltip"></div>
+    <div class="toasts" id="toasts"></div>
+  </div>
+
+  <script src="/static/js/coord.js?v=20261119c"></script>
+  <script src="/static/js/map-engine.js?v=20261119c"></script>
+  <script src="/static/js/app.js?v=20261119c"></script>
+</body>
+
+</html>

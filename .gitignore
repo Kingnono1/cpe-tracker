@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Build outputs
+build/
+dist/
+release/
+installer_output/
+
+# Runtime data (never commit real drive-test data)
+data/
+data_dev/
+logs/
+tiles/
+.env
+
+# IDE / OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Local test artifacts
+*.log
+pw*.txt
+pwtest.py

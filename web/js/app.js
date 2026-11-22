@@ -1,0 +1,1006 @@
+/**
+ * CPE 实时路测轨迹追踪 · 前端主控制器。
+ *
+ * 职责：把自研地图引擎（MapEngine）、坐标转换（Coord）、后端 WebSocket 实时推送
+ * 以及 REST 控制接口串联起来，并驱动 index.html 中的全部控件。
+ *
+ * 设计要点：
+ *   - 零外部依赖：除本地 /static 资源外不联网，断网也能完整运行（需求③）。
+ *   - 后端在 /ws 上先推一次 status，前端无需额外拉状态即可起步。
+ *   - 所有瓦片经由后端代理（/api/v1/tiles/...），前端只认本地路径，
+ *     因此「本地/联网」切换对前端透明（需求④）。
+ *   - 坐标统一以 WGS84 落库，渲染前由 MapEngine 按底图 CRS 自行转换，
+ *     国内高德/腾讯底图不再出现几百米的系统性偏移。
+ */
+
+(function (global) {
+  'use strict';
+
+  var BASE = '/api/v1';
+  var MAX_POINTS = 5000; // 内存中保留的最大轨迹点数，超出丢弃最旧
+
+  /** 信号色阶：沿用网优惯例，best→worst = 绿→紫，与 theme.css 的 --sig-* 一致。 */
+  var PALETTE = ['#00a854', '#7cb342', '#e8a800', '#f4511e', '#8e24aa'];
+  var PASS_COLOR = '#00a854';
+  var FAIL_COLOR = '#f4511e';
+  var UNKNOWN_COLOR = '#94a3b8';
+
+  /** 配置缺失时的兜底，保证极端情况下前端仍可独立运行。 */
+  var FALLBACK_CFG = {
+    default_mode: 'grid',
+    online_available: false,
+    sources: [{
+      id: 'grid', name: '无底图 · 坐标网格', kind: 'grid', crs: 'wgs84',
+      url_template: '', min_zoom: 1, max_zoom: 22, available: true, detail: ''
+    }],
+    store_crs: 'wgs84',
+    rsrp_thresholds: [-80, -90, -100, -110],
+    sinr_thresholds: [20, 10, 0, -5],
+    weak_rsrp_alarm: -110,
+    pass_rsrp_min: -90,
+    pass_sinr_min: 20,
+    map_default_center_lat: 31.8746,
+    map_default_center_lon: 118.8183
+  };
+
+  var state = {
+    cfg: FALLBACK_CFG,
+    colorMode: 'status',
+    thresholds: { rsrp: [-80, -90, -100, -110], sinr: [20, 10, 0, -5] },
+    weakAlarm: -110,
+    passRsrpMin: -90,
+    passSinrMin: 20,
+    storeCrs: 'wgs84',
+    selectedSource: 'auto',
+    paused: false,
+    lastPt: null,
+    totalDist: 0,
+    weakActive: false,
+    sources: [],
+    sessionId: '',
+    sessionName: '',
+    sessionActive: false,
+    sessionPaused: false,
+    sessionPoints: 0
+  };
+
+  var engine = null;
+  var ws = null;
+  var wsRetry = 0;
+  var heartbeatTimer = null;
+
+  /* ================================================================
+     工具函数
+     ================================================================ */
+  function $(id) { return document.getElementById(id); }
+
+  function postJson(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      // 后端用 detail 字段给出人话解释（如「密码长度不能超过 32」），别丢了
+      return r.json().catch(function () { return null; }).then(function (d) {
+        if (!r.ok) {
+          throw new Error((d && d.detail) ? String(d.detail) : ('HTTP ' + r.status));
+        }
+        return d;
+      });
+    });
+  }
+
+  function getJson(url) {
+    return fetch(url).then(function (r) { return r.json(); });
+  }
+
+  function srcLabel(s) {
+    return s === 'cpe' ? 'CPE 设备' : (s === 'mock' ? '模拟数据' : '自动');
+  }
+
+  function fmtDist(m) {
+    return m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m';
+  }
+
+  function setActive(container, btn) {
+    var bs = container.querySelectorAll('button');
+    for (var i = 0; i < bs.length; i++) bs[i].classList.remove('active');
+    btn.classList.add('active');
+  }
+
+  /** 把后端 TileSourceInfo 规整成 MapEngine 需要的描述（注意 min/max 命名差异）。 */
+  function toEngineSource(s) {
+    return {
+      id: s.id, name: s.name, kind: s.kind, crs: s.crs,
+      urlTemplate: s.url_template,
+      minZoom: s.min_zoom, maxZoom: s.max_zoom
+    };
+  }
+
+  /* ================================================================
+     着色：按指标与门限分档取色
+     ================================================================ */
+  function bucketIndex(val, th) {
+    if (val == null) return -1;
+    for (var i = 0; i < th.length; i++) {
+      if (val >= th[i]) return i; // 门限严格降序，命中第一个即最佳档
+    }
+    return th.length; // 全部低于最差门限 -> 最差档
+  }
+
+  function colorOf(p, mode) {
+    if (p.valid === false) return UNKNOWN_COLOR;
+    if (mode === 'status') {
+      if (p.rsrp == null && p.sinr == null) return UNKNOWN_COLOR;
+      if ((p.rsrp != null && p.rsrp < state.passRsrpMin) ||
+          (p.sinr != null && p.sinr < state.passSinrMin)) {
+        return FAIL_COLOR;
+      }
+      return PASS_COLOR;
+    }
+    var val = (mode === 'rsrp') ? p.rsrp : p.sinr;
+    var idx = bucketIndex(val, state.thresholds[mode]);
+    if (idx < 0) return UNKNOWN_COLOR; // 无信号值 -> 灰色
+    return PALETTE[idx];
+  }
+
+  /** 线段颜色取两端点中较差的一个，避免坏点被前一个点“覆盖”成绿色。 */
+  function segmentColorOf(a, b, mode) {
+    if (mode === 'status') {
+      var ca = colorOf(a, mode), cb = colorOf(b, mode);
+      if (ca === FAIL_COLOR || cb === FAIL_COLOR) return FAIL_COLOR;
+      if (ca === UNKNOWN_COLOR && cb === UNKNOWN_COLOR) return UNKNOWN_COLOR;
+      if (ca === UNKNOWN_COLOR) return cb;
+      if (cb === UNKNOWN_COLOR) return ca;
+      return PASS_COLOR;
+    }
+    var va = (mode === 'rsrp') ? a.rsrp : a.sinr;
+    var vb = (mode === 'rsrp') ? b.rsrp : b.sinr;
+    var ia = bucketIndex(va, state.thresholds[mode]);
+    var ib = bucketIndex(vb, state.thresholds[mode]);
+    if (ia < 0 && ib < 0) return UNKNOWN_COLOR;
+    if (ia < 0) return PALETTE[ib];
+    if (ib < 0) return PALETTE[ia];
+    return PALETTE[Math.max(ia, ib)];
+  }
+
+  function buildLegend(mode) {
+    if (mode === 'status') {
+      var rows = [
+        [PASS_COLOR, '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin + ' dB'],
+        [FAIL_COLOR, '不通过：RSRP < ' + state.passRsrpMin + ' dBm 或 SINR < ' + state.passSinrMin + ' dB'],
+        [UNKNOWN_COLOR, '无信号数据']
+      ];
+      var html = '';
+      for (var j = 0; j < rows.length; j++) {
+        html += '<div class="legend-row"><span class="swatch" style="background:' +
+          rows[j][0] + '"></span><span>' + rows[j][1] + '</span></div>';
+      }
+      $('legendBody').innerHTML = html;
+      $('legendTitle').textContent = '通过 / 不通过';
+      return;
+    }
+    var th = state.thresholds[mode];
+    var unit = (mode === 'rsrp') ? ' dBm' : ' dB';
+    var labels = [
+      '≥ ' + th[0] + unit,
+      th[1] + ' ~ ' + th[0] + unit,
+      th[2] + ' ~ ' + th[1] + unit,
+      th[3] + ' ~ ' + th[2] + unit,
+      '< ' + th[3] + unit
+    ];
+    var html = '';
+    for (var i = 0; i < PALETTE.length; i++) {
+      html += '<div class="legend-row"><span class="swatch" style="background:' +
+        PALETTE[i] + '"></span><span>' + labels[i] + '</span></div>';
+    }
+    $('legendBody').innerHTML = html;
+    $('legendTitle').textContent = (mode === 'rsrp' ? 'RSRP' : 'SINR') + ' 图例';
+  }
+
+  /* ================================================================
+     状态栏 / 徽标 / 告警
+     ================================================================ */
+  function updateStatusBar(p) {
+    $('stCount').textContent = engine.points.length;
+    $('stDist').textContent = fmtDist(state.totalDist);
+    $('stRsrp').textContent = (p.rsrp == null) ? '—' : p.rsrp + ' dBm';
+    $('stSinr').textContent = (p.sinr == null) ? '—' : p.sinr + ' dB';
+    $('stPci').textContent = (p.pci == null) ? '—' : p.pci;
+    $('stTime').textContent = p.t || '—';
+
+    var r = $('stRsrp'), s = $('stSinr');
+    r.className = 'v ' + ((p.rsrp != null) ? (p.rsrp >= -90 ? 'good' : (p.rsrp < state.weakAlarm ? 'bad' : '')) : '');
+    s.className = 'v ' + ((p.sinr != null) ? (p.sinr >= 10 ? 'good' : (p.sinr < -5 ? 'bad' : '')) : '');
+  }
+
+  function updateEmpty() {
+    $('emptyHint').style.display = engine.points.length ? 'none' : 'flex';
+  }
+
+  function setBadge(el, cls, txt) {
+    el.className = 'badge ' + cls;
+    el.querySelector('.txt').textContent = txt;
+  }
+
+  function setNetBadge(online) {
+    setBadge($('badgeNet'), online ? 'ok' : 'warn',
+      online ? '网络 · 在线' : '网络 · 离线');
+  }
+
+  function showAlert(level, msg, blink) {
+    var bar = $('alertBar');
+    bar.className = 'alert show ' + (level || 'info') + (blink ? ' blink' : '');
+    $('alertText').textContent = msg;
+  }
+
+  function hideAlert() {
+    $('alertBar').className = 'alert';
+  }
+
+  function toast(msg, kind) {
+    var el = document.createElement('div');
+    el.className = 'toast ' + (kind || '');
+    el.textContent = msg;
+    $('toasts').appendChild(el);
+    setTimeout(function () { el.remove(); }, 2600);
+  }
+
+  function checkWeak(p) {
+    if (p.rsrp == null) return;
+    if (p.rsrp < state.weakAlarm) {
+      showAlert('warning', '⚠ 弱覆盖区域：RSRP ' + p.rsrp + ' dBm @ ' + (p.t || ''), true);
+      state.weakActive = true;
+    } else if (state.weakActive) {
+      hideAlert();
+      state.weakActive = false;
+    }
+  }
+
+  /* ================================================================
+     数据接入
+     ================================================================ */
+  function onPoint(p) {
+    engine.addPoint(p, MAX_POINTS);
+    var valid = p.valid !== false;
+    if (valid) {
+      if (!p.gap && state.lastPt) {
+        state.totalDist += Coord.distanceM(
+          state.lastPt.lon, state.lastPt.lat, p.lon, p.lat);
+      }
+      // gap 点作为新一段的起点，但不把跨越断点的距离算进里程
+      state.lastPt = p;
+    }
+    updateStatusBar(p);
+    if (valid) checkWeak(p);
+    updateEmpty();
+  }
+
+  function backfillHistory() {
+    var url = BASE + '/data/history?limit=5000';
+    if (state.sessionId) {
+      url += '&session_id=' + encodeURIComponent(state.sessionId);
+    }
+    getJson(url)
+      .then(function (d) {
+        if (d && d.points && d.points.length) {
+          engine.setPoints(d.points);
+          engine.fitPoints();
+          state.lastPt = null;
+          for (var k = d.points.length - 1; k >= 0; k--) {
+            if (d.points[k].valid !== false) { state.lastPt = d.points[k]; break; }
+          }
+          // 里程从 0 重建（导入/回放场景下按现状估算即可）
+          state.totalDist = 0;
+          for (var i = 1; i < d.points.length; i++) {
+            var a = d.points[i - 1], b = d.points[i];
+            if (a.valid === false || b.valid === false || a.gap || b.gap) continue;
+            state.totalDist += Coord.distanceM(a.lon, a.lat, b.lon, b.lat);
+          }
+          var last = d.points[d.points.length - 1];
+          updateStatusBar(last);
+          updateEmpty();
+        }
+      })
+      .catch(function () { /* 离线或库空都不影响实时流 */ });
+  }
+
+  /* ================================================================
+     WebSocket
+     ================================================================ */
+  function connect() {
+    var proto = (location.protocol === 'https:') ? 'wss' : 'ws';
+    setBadge($('badgeWs'), '', '连接中');
+    ws = new WebSocket(proto + '://' + location.host + '/ws');
+
+    ws.onopen = function () {
+      wsRetry = 0;
+      setBadge($('badgeWs'), 'ok', '已连接');
+      // 服务端在 /ws 握手后立刻推一次 status；这里仅做保活心跳
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      heartbeatTimer = setInterval(function () {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send('ping'); } catch (e) { /* 忽略 */ }
+        }
+      }, 25000);
+    };
+
+    ws.onmessage = function (ev) {
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.type === 'point') onPoint(msg.data);
+      else if (msg.type === 'status') onStatus(msg.data);
+      else if (msg.type === 'system') onSystem(msg);
+    };
+
+    ws.onclose = function () {
+      setBadge($('badgeWs'), 'err', '已断开');
+      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+      // 指数退避重连，封顶 15s
+      var delay = Math.min(15000, 1000 * Math.pow(2, wsRetry));
+      wsRetry++;
+      setTimeout(connect, delay);
+    };
+
+    ws.onerror = function () { /* 由 onclose 统一处理重连 */ };
+  }
+
+  function onStatus(st) {
+    state.lastStatus = st;
+    state.paused = st.paused;
+    updatePauseBtn();
+    applySessionStatus(st);
+
+    var ok = st.source_healthy;
+    // 已连上设备、但 GPS 还没定位（拿不到坐标）→ 单看「已连接」会误判成在采数据
+    var noFix = ok && st.source === 'cpe' && st.gps_no_fix_streak > 0;
+    setBadge($('badgeSource'), ok ? (noFix ? 'warn' : 'ok') : 'err',
+      '数据源 · ' + srcLabel(st.source)
+      + (ok ? (noFix ? ' · 等待 GPS 定位' : '') : ' · 异常'));
+
+    if (noFix) {
+      setCpeHint(
+        '设备在线，等待 GPS 定位（已 ' + st.gps_no_fix_streak +
+        ' 次）；请检查 GPS 天线是否接好、是否在露天环境', 'warn');
+    }
+
+    // 采集间隔同步（用户未手动改动时才覆盖，避免抢占输入）
+    if (document.activeElement !== $('selInterval') &&
+        parseFloat($('selInterval').value) !== st.interval_sec) {
+      $('selInterval').value = String(st.interval_sec);
+    }
+  }
+
+  function onSystem(msg) {
+    var level = msg.level || 'info';
+    if (level === 'error') {
+      showAlert('error', '⛔ ' + msg.msg, false);
+      toast(msg.msg, 'err');
+    } else if (level === 'warning') {
+      toast(msg.msg, '');
+    } else {
+      toast(msg.msg, 'ok');
+    }
+  }
+
+  /* ================================================================
+     地图底图源
+     ================================================================ */
+  function pickDefaultSource(cfg) {
+    var srcs = cfg.sources;
+    function first(pred) {
+      for (var i = 0; i < srcs.length; i++) if (pred(srcs[i])) return srcs[i];
+      return null;
+    }
+    var mode = cfg.default_mode;
+    if (mode === 'grid') return first(function (s) { return s.kind === 'grid'; });
+    if (mode === 'online') {
+      return first(function (s) { return s.kind === 'online' && s.available; }) ||
+             first(function (s) { return s.kind === 'offline'; }) ||
+             first(function (s) { return s.kind === 'grid'; });
+    }
+    // offline：优先本地瓦片，缺则网格
+    // 多个本地源时选「级别跨度最大」的（矢量通常 z7-18，卫星只有几级），
+    // 否则按目录名排序会先命中卫星图，缩放到没有卫星瓦片的级别就一片空白。
+    var locals = srcs.filter(function (s) { return s.kind === 'offline'; });
+    if (locals.length) {
+      locals.sort(function (a, b) {
+        var da = (a.max_zoom || 0) - (a.min_zoom || 0);
+        var db = (b.max_zoom || 0) - (b.min_zoom || 0);
+        if (db !== da) return db - da;
+        return (b.max_zoom || 0) - (a.max_zoom || 0);
+      });
+      return locals[0];
+    }
+    return first(function (s) { return s.kind === 'grid'; });
+  }
+
+  function applyMapSource(s) {
+    engine.setSource(toEngineSource(s));
+    var hint = s.detail || '';
+    if (s.kind === 'online' && !s.available) hint = '当前无外网，底图可能加载失败';
+    $('mapSourceHint').textContent = (s.name || '') + (hint ? '：' + hint : '');
+    $('selMapSource').value = s.id;
+  }
+
+  function refreshSourceOptions(sources, keepId) {
+    var sel = $('selMapSource');
+    sel.innerHTML = '';
+    for (var i = 0; i < sources.length; i++) {
+      var s = sources[i];
+      var opt = document.createElement('option');
+      opt.value = s.id;
+      var tag = (s.kind !== 'grid' && !s.available) ? '（暂不可用）' : '';
+      opt.textContent = s.name + tag;
+      sel.appendChild(opt);
+    }
+    if (keepId) sel.value = keepId;
+  }
+
+  /* ================================================================
+     离线地图：把当前中心这一片下载到本地
+     ================================================================ */
+  var dlTimer = null;        // 进度轮询定时器
+  var dlRefreshTimer = null; // 视图变化后重新估算的防抖定时器
+
+  /** 收集下载参数：当前地图中心 + 半径 + 级别。 */
+  function dlOpts() {
+    var c = engine.getCenter();                // [lon, lat]
+    var zr = $('selDlZoom').value.split('-');
+    return {
+      lat: +c[1].toFixed(6),
+      lon: +c[0].toFixed(6),
+      radius_km: parseFloat($('selDlRadius').value),
+      zoom_min: parseInt(zr[0], 10),
+      zoom_max: parseInt(zr[1], 10),
+      source: 'amap_vector'
+    };
+  }
+
+  function fmtMB(b) {
+    return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB'
+      : Math.max(1, Math.round(b / 1024)) + ' KB';
+  }
+
+  function fmtDur(sec) {
+    if (!sec) return '—';
+    return sec < 60 ? Math.round(sec) + ' 秒' : Math.round(sec / 60) + ' 分钟';
+  }
+
+  function setDlHint(text, cls) {
+    var el = $('tileDlHint');
+    el.textContent = text;
+    el.className = 'hint' + (cls ? ' ' + cls : '');
+  }
+
+  function refreshDlCenter() {
+    if (!engine) return;
+    var c = engine.getCenter();
+    $('tileDlCenter').textContent = '中心 ' + c[1].toFixed(4) + ', ' + c[0].toFixed(4);
+  }
+
+  /** 只估算不下载：让用户下手前知道要多少张、多大、多久。 */
+  function refreshDlPlan() {
+    if (!engine) return;
+    postJson(BASE + '/map/download/plan', dlOpts()).then(function (p) {
+      if (p.too_big) {
+        setDlHint('范围太大：' + p.total + ' 张，把半径调小或级别降一档', 'err');
+        return;
+      }
+      setDlHint('约 ' + p.total + ' 张 / ' + fmtMB(p.est_bytes) + '，预计 ' + fmtDur(p.est_sec));
+    }).catch(function (e) {
+      setDlHint(e.message || '估算失败', 'err');
+    });
+  }
+
+  /** 拖地图/缩放后重新估算，抖一下再算，免得每一帧都发请求。 */
+  function scheduleDlRefresh() {
+    refreshDlCenter();
+    if (dlRefreshTimer) clearTimeout(dlRefreshTimer);
+    dlRefreshTimer = setTimeout(refreshDlPlan, 350);
+  }
+
+  function renderDlStatus(st) {
+    var running = st.state === 'running';
+    $('btnTileDl').disabled = running;
+    $('btnTileDlStop').disabled = !running;
+
+    var wrap = $('tileDlProgWrap'), bar = $('tileDlProg');
+    if (st.total > 0 && st.state !== 'idle') {
+      wrap.hidden = false;
+      bar.style.width = Math.min(100, st.done / st.total * 100).toFixed(1) + '%';
+      bar.className = 'progress-bar' + (st.state === 'done' ? ' done'
+        : (st.state === 'error' ? ' err' : ''));
+    }
+
+    if (running) {
+      var pct = st.total ? Math.round(st.done / st.total * 100) : 0;
+      setDlHint('下载中 ' + st.done + '/' + st.total + '（' + pct + '%）· ' +
+        Math.round(st.rate || 0) + ' 张/秒 · 剩余 ' + fmtDur(st.eta_sec));
+    } else if (st.state === 'done') {
+      setDlHint(st.message, 'ok');
+    } else if (st.state === 'cancelled') {
+      setDlHint(st.message || '已取消', 'warn');
+    } else if (st.state === 'error') {
+      setDlHint(st.message, 'err');
+    }
+  }
+
+  function startDlPoll() {
+    if (dlTimer) return;
+    dlTimer = setInterval(function () {
+      getJson(BASE + '/map/download/status').then(function (st) {
+        renderDlStatus(st);
+        if (st.state !== 'running') {
+          clearInterval(dlTimer);
+          dlTimer = null;
+          // 新下的瓦片要立刻显示：清掉「这格没有」的缓存，再换一版底图源信息
+          engine.reloadTiles();
+          getJson(BASE + '/map/config').then(function (cfg) {
+            if (cfg && cfg.sources) refreshSourceOptions(cfg.sources, $('selMapSource').value);
+          }).catch(function () {});
+        }
+      }).catch(function () {});
+    }, 1000);
+  }
+
+  function startTileDl() {
+    $('btnTileDl').disabled = true;
+    setDlHint('正在提交…');
+    postJson(BASE + '/map/download/start', dlOpts()).then(function (st) {
+      renderDlStatus(st);
+      startDlPoll();
+    }).catch(function (e) {
+      $('btnTileDl').disabled = false;
+      setDlHint(e.message || '启动失败', 'err');
+      toast('下载启动失败', 'err');
+    });
+  }
+
+  function stopTileDl() {
+    postJson(BASE + '/map/download/cancel', {}).then(function (st) {
+      setDlHint('正在停止…', 'warn');
+      renderDlStatus(st);
+    }).catch(function () { toast('取消失败', 'err'); });
+  }
+
+  /* ================================================================
+     控件绑定
+     ================================================================ */
+  function updatePauseBtn() {
+    $('btnPause').textContent = state.paused ? '▶ 恢复采集' : '⏸ 暂停采集';
+  }
+
+  function updateFollowBtn(on) {
+    $('btnFollow').textContent = on ? '🎯 跟随中' : '🎯 跟随';
+  }
+
+  function applySessionInfo(s) {
+    if (!s) return;
+    state.sessionId = s.id || '';
+    state.sessionName = s.name || '';
+    state.sessionActive = !!s.active;
+    state.sessionPaused = !!s.paused;
+    state.sessionPoints = s.points || 0;
+
+    $('btnStartSession').disabled = state.sessionActive;
+    $('btnStopSession').disabled = !state.sessionActive;
+    var status = state.sessionActive
+      ? (state.sessionPaused ? '已暂停' : '进行中')
+      : '已结束';
+    $('sessionHint').textContent = state.sessionId
+      ? status + ' · ' + (state.sessionName || state.sessionId) + ' · ' + state.sessionPoints + ' 点'
+      : '未开始';
+  }
+
+  function applySessionStatus(st) {
+    if (!st || !st.session_id) return;
+    applySessionInfo({
+      id: st.session_id,
+      name: st.session_name,
+      active: (st.session_active != null) ? st.session_active : !st.paused,
+      paused: st.paused,
+      points: st.session_points
+    });
+  }
+
+  function loadSession() {
+    return getJson(BASE + '/session/current')
+      .then(applySessionInfo)
+      .catch(function () { /* 后端未就绪时忽略 */ });
+  }
+
+  function startSession() {
+    postJson(BASE + '/session/start', { name: '' })
+      .then(function (s) {
+        engine.clear();
+        state.lastPt = null;
+        state.totalDist = 0;
+        state.weakActive = false;
+        hideAlert();
+        updateStatusBar({ rsrp: null, sinr: null, pci: null, t: null });
+        updateEmpty();
+        applySessionInfo(s);
+        state.paused = false;
+        updatePauseBtn();
+        engine.followLatest = true;
+        updateFollowBtn(true);
+        toast('已开始新的路测', 'ok');
+      })
+      .catch(function (e) { toast(e.message || '开始路测失败', 'err'); });
+  }
+
+  function stopSession() {
+    postJson(BASE + '/session/stop', {})
+      .then(function (s) {
+        applySessionInfo(s);
+        state.paused = true;
+        updatePauseBtn();
+        toast('路测已结束，可导出本次 CSV', 'ok');
+      })
+      .catch(function (e) { toast(e.message || '结束路测失败', 'err'); });
+  }
+
+  function bindUI() {
+    // 面板折叠
+    var heads = document.querySelectorAll('.panel-head[data-toggle]');
+    for (var i = 0; i < heads.length; i++) {
+      heads[i].addEventListener('click', function () {
+        var p = $(this.dataset.toggle);
+        if (p) p.classList.toggle('collapsed');
+      });
+    }
+    $('btnPanel').addEventListener('click', function () {
+      $('ctrlPanel').classList.toggle('collapsed');
+    });
+
+    // 着色指标切换
+    $('segMode').addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      state.colorMode = b.dataset.mode;
+      engine.colorMode = state.colorMode;
+      setActive($('segMode'), b);
+      buildLegend(state.colorMode);
+      engine.invalidate();
+    });
+
+    // 采集间隔（需求②：默认 3 秒，可热调）
+    $('selInterval').addEventListener('change', function () {
+      var sec = parseFloat(this.value);
+      postJson(BASE + '/collector/interval', { seconds: sec })
+        .then(function () { toast('采集间隔设为 ' + sec + ' 秒'); })
+        .catch(function () { toast('设置失败', 'err'); });
+    });
+
+    // 数据源切换（自动/设备/模拟）
+    $('segSource').addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      var src = b.dataset.src;
+      state.selectedSource = src;
+      setActive($('segSource'), b);
+      postJson(BASE + '/collector/source', { source: src })
+        .then(function () { toast('数据源：' + srcLabel(src)); })
+        .catch(function () { toast('切换失败', 'err'); });
+    });
+
+    // CPE 连接：连接 = 保存参数 + 试连 + 切到该设备；测试 = 只验证不切换
+    $('btnCpeConnect').addEventListener('click', function () { submitCpe(true); });
+    $('btnCpeTest').addEventListener('click', function () { submitCpe(false); });
+    $('cpePass').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') submitCpe(true);
+    });
+    $('cpeHost').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') submitCpe(true);
+    });
+
+    // 离线地图按需下载
+    $('btnTileDl').addEventListener('click', startTileDl);
+    $('btnTileDlStop').addEventListener('click', stopTileDl);
+    $('selDlRadius').addEventListener('change', refreshDlPlan);
+    $('selDlZoom').addEventListener('change', refreshDlPlan);
+
+    // 暂停/恢复
+    $('btnPause').addEventListener('click', function () {
+      var next = !state.paused;
+      postJson(BASE + '/collector/pause', { paused: next })
+        .then(function () { state.paused = next; updatePauseBtn(); })
+        .catch(function () { toast('操作失败', 'err'); });
+    });
+
+    // 路测会话
+    $('btnStartSession').addEventListener('click', startSession);
+    $('btnStopSession').addEventListener('click', stopSession);
+
+    // 视图：跟随 / 连线
+    $('btnFollow').addEventListener('click', function () {
+      engine.followLatest = !engine.followLatest;
+      updateFollowBtn(engine.followLatest);
+    });
+    $('btnLine').addEventListener('click', function () {
+      engine.showLine = !engine.showLine;
+      engine.invalidate();
+    });
+
+    // 适配视野 / 清空 / 导入 / 导出
+    $('btnFit').addEventListener('click', function () { engine.fitPoints(); });
+    $('btnClear').addEventListener('click', function () {
+      engine.clear();
+      state.lastPt = null; state.totalDist = 0;
+      updateStatusBar({ rsrp: null, sinr: null, pci: null, t: null });
+      updateEmpty();
+    });
+
+    $('btnImport').addEventListener('click', function () { $('csvFile').click(); });
+    $('csvFile').addEventListener('change', function () {
+      var f = this.files && this.files[0];
+      if (!f) return;
+      var fd = new FormData();
+      fd.append('file', f);
+      fetch(BASE + '/data/import', { method: 'POST', body: fd })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.points && d.points.length) {
+            engine.setPoints(d.points);
+            engine.fitPoints();
+            state.lastPt = d.points[d.points.length - 1];
+            state.totalDist = 0;
+            updateEmpty();
+            toast('已导入 ' + d.total + ' 个轨迹点', 'ok');
+          } else {
+            toast('未解析到有效数据', 'err');
+          }
+        })
+        .catch(function () { toast('导入失败', 'err'); });
+      this.value = '';
+    });
+
+    $('btnExport').addEventListener('click', function () {
+      var a = document.createElement('a');
+      var url = BASE + '/data/export.csv';
+      if (state.sessionId) url += '?session_id=' + encodeURIComponent(state.sessionId);
+      a.href = url;
+      a.download = 'track_export.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+
+    // 缩放控件
+    $('btnZoomIn').addEventListener('click', function () { engine.setZoom(engine.zoom + 1); });
+    $('btnZoomOut').addEventListener('click', function () { engine.setZoom(engine.zoom - 1); });
+
+    // 检测网络（强制重探外网）
+    $('btnProbeNet').addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true;
+      getJson(BASE + '/map/probe')
+        .then(function (probe) {
+          setNetBadge(probe.online);
+          return getJson(BASE + '/map/config').then(function (cfg) {
+            return { online: probe.online, cfg: cfg };
+          });
+        })
+        .then(function (res) {
+          state.cfg = res.cfg;
+          state.sources = res.cfg.sources;
+          refreshSourceOptions(res.cfg.sources, $('selMapSource').value);
+          toast(res.online ? '外网已连接，已刷新底图可用性' : '仍离线，已刷新底图可用性',
+            res.online ? 'ok' : '');
+        })
+        .catch(function () { toast('检测失败', 'err'); })
+        .finally(function () { btn.disabled = false; });
+    });
+
+    // 底图源下拉
+    $('selMapSource').addEventListener('change', function () {
+      var s = findSource(this.value);
+      if (!s) return;
+      if (s.kind === 'online' && !s.available) {
+        toast('当前无外网，该底图可能加载失败', '');
+      }
+      applyMapSource(s);
+    });
+
+    // 告警条关闭
+    $('alertClose').addEventListener('click', function () {
+      hideAlert(); state.weakActive = false;
+    });
+  }
+
+  function findSource(id) {
+    var srcs = state.sources;
+    for (var i = 0; i < srcs.length; i++) if (srcs[i].id === id) return srcs[i];
+    return null;
+  }
+
+  /* ================================================================
+     CPE 连接配置（IP / 账号 / 密码）
+     ================================================================ */
+  function setCpeHint(text, cls) {
+    var el = $('cpeHint');
+    el.textContent = text;
+    el.className = 'hint' + (cls ? ' ' + cls : '');
+  }
+
+  function syncSourceSeg(kind) {
+    var b = document.querySelector('#segSource button[data-src="' + kind + '"]');
+    if (!b) return;
+    state.selectedSource = kind;
+    setActive($('segSource'), b);
+  }
+
+  function loadCpeConfig() {
+    return getJson(BASE + '/cpe/config')
+      .then(function (c) {
+        if (!c) return;
+        if (document.activeElement !== $('cpeHost')) $('cpeHost').value = c.host || '';
+        if (document.activeElement !== $('cpeUser')) $('cpeUser').value = c.username || '';
+        $('cpePass').value = '';
+        $('cpePass').placeholder = c.has_password ? '已存密码（留空沿用）' : '登录密码（填明文）';
+
+        var bits = [];
+        if (c.has_password) bits.push('已存密码 ' + (c.password_hint || ''));
+        else bits.push('请填写登录密码');
+        if (c.device_sn) bits.push('设备 ' + c.device_sn);
+        if (c.source_type === 'cpe' && c.source_healthy) {
+          var ls = state.lastStatus;
+          if (ls && ls.gps_no_fix_streak > 0) {
+            bits.push('等待 GPS 定位（已 ' + ls.gps_no_fix_streak + ' 次）');
+          } else {
+            bits.push('已连接');
+          }
+        }
+        if (c.last_error) bits.push('最近错误：' + c.last_error);
+
+        setCpeHint(bits.join(' · '), c.last_error ? 'err' : '');
+        syncSourceSeg(c.source_type);
+      })
+      .catch(function () { setCpeHint('读取配置失败，后端可能还没就绪'); });
+  }
+
+  function submitCpe(connect) {
+    var host = ($('cpeHost').value || '').trim();
+    var user = ($('cpeUser').value || '').trim() || 'admin';
+    var pass = $('cpePass').value || '';
+    if (!host) {
+      toast('请先填写设备 IP', 'err');
+      $('cpeHost').focus();
+      return;
+    }
+
+    var btns = [$('btnCpeConnect'), $('btnCpeTest')];
+    for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+    setCpeHint((connect ? '正在连接 ' : '正在测试 ') + host + ' …');
+
+    postJson(BASE + '/cpe/config', {
+      host: host,
+      username: user,
+      password: pass ? pass : null,
+      connect: !!connect
+    })
+      .then(function (r) {
+        setCpeHint(r.message, r.ok ? 'ok' : 'err');
+        toast(r.message, r.ok ? 'ok' : 'err');
+        if (r.ok) {
+          $('cpePass').value = '';
+          $('cpePass').placeholder = '已存密码（留空沿用）';
+          if (connect) syncSourceSeg('cpe');
+          // 成功提示留在原地，不要立刻被「配置摘要」刷掉；
+          // 设备状态由 WS 的 status 推送到顶栏徽标里持续反映
+        }
+      })
+      .catch(function (e) {
+        var msg = (e && e.message) ? e.message : '连接失败';
+        setCpeHint(msg, 'err');
+        toast(msg, 'err');
+      })
+      .finally(function () {
+        for (var i = 0; i < btns.length; i++) btns[i].disabled = false;
+      });
+  }
+
+  /* ================================================================
+     引擎事件
+     ================================================================ */
+  function bindEngine() {
+    engine.on('hover', function (e) {
+      var tip = $('tooltip');
+      if (!e) { tip.style.display = 'none'; return; }
+      var p = e.point;
+      tip.innerHTML =
+        '<b>坐标</b> ' + p.lat.toFixed(5) + ', ' + p.lon.toFixed(5) + '<br>' +
+        '<span class="sig">RSRP</span> ' + (p.rsrp == null ? '—' : p.rsrp + ' dBm') +
+        ' &nbsp; <span class="sig">SINR</span> ' + (p.sinr == null ? '—' : p.sinr + ' dB') + '<br>' +
+        '<span class="sig">PCI</span> ' + (p.pci == null ? '—' : p.pci) +
+        ' &nbsp; <span class="sig">CRS</span> ' + (p.crs || 'wgs84') +
+        (p.t ? '<br>' + p.t : '');
+      tip.style.display = 'block';
+      tip.style.left = (e.x + 14) + 'px';
+      tip.style.top = (e.y + 14) + 'px';
+    });
+
+    engine.on('followchange', function (on) { updateFollowBtn(on); });
+    engine.on('tileerror', function () {
+      toast('底图加载失败较多，建议切换底图源或检查网络', '');
+    });
+    engine.on('zoom', updateScaleBar);
+    engine.on('render', updateScaleBar);
+    // 视图动过就刷新「当前中心」并重新估算下载规模
+    engine.on('move', scheduleDlRefresh);
+    engine.on('zoom', scheduleDlRefresh);
+  }
+
+  function updateScaleBar() {
+    var sb = engine.getScaleBar();
+    $('scaleLabel').textContent = sb.label;
+    $('scaleBarLine').style.width = Math.round(sb.px) + 'px';
+  }
+
+  /* ================================================================
+     启动
+     ================================================================ */
+  function applyConfig(cfg) {
+    state.cfg = cfg;
+    state.sources = cfg.sources;
+    state.thresholds = {
+      rsrp: cfg.rsrp_thresholds,
+      sinr: cfg.sinr_thresholds
+    };
+    state.weakAlarm = cfg.weak_rsrp_alarm;
+    state.passRsrpMin = (cfg.pass_rsrp_min != null) ? cfg.pass_rsrp_min : -90;
+    state.passSinrMin = (cfg.pass_sinr_min != null) ? cfg.pass_sinr_min : 20;
+    state.storeCrs = cfg.store_crs;
+
+    refreshSourceOptions(cfg.sources, null);
+    setNetBadge(cfg.online_available);
+
+    var def = pickDefaultSource(cfg);
+    if (def) applyMapSource(def);
+    buildLegend(state.colorMode);
+
+    // 初始默认定位：仅在还没有任何轨迹数据时生效，避免覆盖实时/历史数据的视图
+    if (engine && engine.points.length === 0) {
+      engine.setCenter(cfg.map_default_center_lon, cfg.map_default_center_lat);
+    }
+  }
+
+  function init() {
+    // 先建引擎（用兜底配置），保证 UI 立即可交互；配置到位后再修正
+    engine = new MapEngine($('mapCanvas'), {
+      lon: FALLBACK_CFG.map_default_center_lon, lat: FALLBACK_CFG.map_default_center_lat, zoom: 15,
+      storeCrs: state.storeCrs, colorOf: colorOf, segmentColorOf: segmentColorOf,
+      colorMode: state.colorMode
+    });
+    engine.showGridOverlay = true; // 瓦片底图之上叠一层淡网格，离线也读得出坐标
+    bindEngine();
+    bindUI();
+    updateScaleBar();
+    updatePauseBtn();
+    updateFollowBtn(true);
+
+    // 离线下载面板：先按当前中心算一版，并接管上次没跑完的任务
+    refreshDlCenter();
+    refreshDlPlan();
+    getJson(BASE + '/map/download/status').then(function (st) {
+      if (st && st.state === 'running') {
+        renderDlStatus(st);
+        startDlPoll();
+      }
+    }).catch(function () {});
+
+    getJson(BASE + '/map/config')
+      .then(function (cfg) { applyConfig(cfg || FALLBACK_CFG); })
+      .catch(function () { applyConfig(FALLBACK_CFG); });
+
+    loadSession().then(backfillHistory).catch(function () { backfillHistory(); });
+    loadCpeConfig();
+    connect();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+})(window);
