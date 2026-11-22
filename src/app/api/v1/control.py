@@ -36,6 +36,7 @@ async def health(settings: SettingsDep, collector: CollectorDep, tiles: TilesDep
         status="ok" if st.running else "degraded",
         app=settings.app_name,
         version=settings.app_version,
+        runtime_mode=settings.runtime_mode,
         online=await tiles.is_online(),
         collector=st,
     )

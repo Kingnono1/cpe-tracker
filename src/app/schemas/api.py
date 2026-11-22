@@ -97,6 +97,8 @@ class ProbeResult(BaseModel):
 class MapConfigResponse(BaseModel):
     """前端地图初始化所需的全部配置。"""
 
+    runtime_mode: str = Field(description="dev / source / portable / packaged")
+    data_dir: str = Field(description="当前实际数据目录")
     default_mode: MapMode
     online_available: bool = Field(description="外网瓦片当前是否可达")
     sources: list[TileSourceInfo]
@@ -140,6 +142,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     app: str
     version: str
+    runtime_mode: str = Field(description="dev / source / portable / packaged")
     online: bool = Field(description="外网可达性")
     collector: CollectorStatus
 

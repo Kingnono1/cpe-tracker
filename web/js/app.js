@@ -27,6 +27,8 @@
 
   /** 配置缺失时的兜底，保证极端情况下前端仍可独立运行。 */
   var FALLBACK_CFG = {
+    runtime_mode: 'source',
+    data_dir: '',
     default_mode: 'grid',
     online_available: false,
     sources: [{
@@ -226,6 +228,18 @@
   function setNetBadge(online) {
     setBadge($('badgeNet'), online ? 'ok' : 'warn',
       online ? '网络 · 在线' : '网络 · 离线');
+  }
+
+  function setModeBadge(mode, dataDir) {
+    var labels = {
+      dev: '开发模式',
+      source: '源码桌面',
+      portable: '便携版',
+      packaged: '发布版'
+    };
+    var label = labels[mode] || '模式';
+    setBadge($('badgeMode'), mode === 'dev' ? 'warn' : 'ok', label);
+    $('badgeMode').title = '运行模式：' + label + (dataDir ? '\n数据目录：' + dataDir : '');
   }
 
   function showAlert(level, msg, blink) {
@@ -942,6 +956,7 @@
   function applyConfig(cfg) {
     state.cfg = cfg;
     state.sources = cfg.sources;
+    setModeBadge(cfg.runtime_mode, cfg.data_dir);
     state.thresholds = {
       rsrp: cfg.rsrp_thresholds,
       sinr: cfg.sinr_thresholds

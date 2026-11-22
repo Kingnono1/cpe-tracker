@@ -78,3 +78,19 @@ def env_path() -> Path:
 def resource_path(*parts: str) -> Path:
     """拼出程序资源路径，例如 resource_path("web", "index.html")。"""
     return app_root().joinpath(*parts)
+
+
+def runtime_mode() -> str:
+    """当前运行模式，用于界面徽标和日志。
+
+    Returns:
+        dev       : CPE_DEV=1，run_dev.bat/run_dev.sh
+        source    : 源码运行，例如 run_desktop.bat
+        portable  : PyInstaller 便携版（exe 旁有 portable.flag）
+        packaged  : PyInstaller/安装版
+    """
+    if is_frozen():
+        return "portable" if _portable() else "packaged"
+    if os.environ.get("CPE_DEV") == "1":
+        return "dev"
+    return "source"

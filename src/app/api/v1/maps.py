@@ -40,6 +40,8 @@ async def map_config(settings: SettingsDep, tiles: TilesDep) -> MapConfigRespons
     """
     online = await tiles.is_online()
     return MapConfigResponse(
+        runtime_mode=settings.runtime_mode,
+        data_dir=settings.data_dir_display,
         default_mode=default_map_mode(settings, online, tiles.has_local_sources()),
         online_available=online,
         sources=await tiles.list_sources(),

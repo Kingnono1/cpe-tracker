@@ -16,7 +16,7 @@ from typing import Literal
 from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.paths import app_root, data_root, env_path, resource_path
+from app.paths import app_root, data_root, env_path, resource_path, runtime_mode
 
 
 def _read_version() -> str:
@@ -270,6 +270,18 @@ class Settings(BaseSettings):
     def web_dir(self) -> Path:
         """前端静态资源目录。"""
         return resource_path("web")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def runtime_mode(self) -> str:
+        """当前运行模式：dev/source/portable/packaged。"""
+        return runtime_mode()
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def data_dir_display(self) -> str:
+        """给界面显示用的数据目录绝对路径。"""
+        return str(self.data_dir.expanduser().resolve())
 
     def ensure_dirs(self) -> None:
         """创建运行期所需目录。应在应用启动时调用一次。"""

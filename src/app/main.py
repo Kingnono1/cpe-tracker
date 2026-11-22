@@ -47,6 +47,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings.ensure_dirs()
 
     logger.info(f"{settings.app_name} v{settings.app_version} 启动中")
+    logger.info(f"运行模式: {settings.runtime_mode} | 数据目录: {settings.data_dir_display}")
 
     broadcaster = Broadcaster()
     repo = SQLiteRepository(settings.db_path)
