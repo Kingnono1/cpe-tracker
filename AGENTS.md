@@ -183,7 +183,21 @@ PYTHONPATH=src python -m pytest -q
 - [ ] 没有提交 `data/`、`logs/`、`tiles/`、`.env`、`.venv/`
 - [ ] README / docs 与实际命令一致
 
-## 9. 禁止事项
+## 9. Git 提交与分支约定
+
+单人项目，**允许直接提交并推送（`git push`）到 `main`，不强制开 PR**。
+`git-workflow` skill 里的 “No direct push to main” 规则在本仓库不适用。
+
+- 提交信息使用 Conventional Commits：`feat` / `fix` / `docs` / `chore` / `refactor` / `test` / `build`
+  - 例：`fix: 导出 CSV 前 flush 待写入队列`
+  - 例：`feat: 轨迹按 RSRP/SINR 分段着色`
+- 一次提交只做一件事；不要把格式化、重命名和功能改动混在一起。
+- 提交信息不写 AI 署名，不写“已测试/已完成”之类无法验证的话。
+- 提交前用 `git status` 确认没有 `data/`、`data_dev/`、`logs/`、`tiles/`、`.env`、`dist/`、`build/`、`release/`。
+- 发布相关改动（`VERSION`、`packaging/`）单独提交，类型用 `build:` 或 `chore:`。
+- 需要长期实验的大改动才开 `feature/<简短描述>` 分支；小改动直接在 `main` 上完成。
+
+## 10. 禁止事项
 
 - 不要把项目重写成 Qt/Electron；
 - 不要引入云服务、遥测、在线地图 SDK；
@@ -194,7 +208,7 @@ PYTHONPATH=src python -m pytest -q
 - 不要大范围重排/格式化无关文件；
 - 不要打印或提交任何 token、密码、Cookie。
 
-## 10. 常用命令
+## 11. 常用命令
 
 ```text
 开发：      run_dev.bat
@@ -205,7 +219,7 @@ PYTHONPATH=src python -m pytest -q
 安装包：    build_installer.bat
 ```
 
-## 11. 子目录说明
+## 12. 子目录说明
 
 - `src/app/AGENTS.md`：后端、采集、存储、会话规则
 - `web/AGENTS.md`：前端、地图、轨迹着色规则
