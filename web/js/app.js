@@ -194,11 +194,12 @@
       th[3] + ' ~ ' + th[2] + unit,
       '< ' + th[3] + unit
     ];
-    var html = '';
+    var html = '<div class="legend-grid">';
     for (var i = 0; i < PALETTE.length; i++) {
       html += '<div class="legend-row"><span class="swatch" style="background:' +
         PALETTE[i] + '"></span><span>' + labels[i] + '</span></div>';
     }
+    html += '</div>';
     $('legendBody').innerHTML = html;
     $('legendTitle').textContent = '图例 · ' + (mode === 'rsrp' ? 'RSRP' : 'SINR');
   }
@@ -809,6 +810,130 @@
       .catch(function (e) { toast(e.message || '结束路测失败', 'err'); });
   }
 
+  /* ================================================================
+     KML 导出：复用地图上的分段着色，可直接导入奥维 / Google Earth
+     ================================================================ */
+  function kmlColor(hex) {
+    var h = String(hex || '').replace('#', '');
+    if (h.length !== 6) return 'ff000000';
+    // KML 颜色是 aabbggrr，与 CSS 的 rrggbb 顺序相反
+    return 'ff' + h.slice(4, 6) + h.slice(2, 4) + h.slice(0, 2);
+  }
+
+  function xmlEsc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function kmlLegend(mode) {
+    if (mode === 'status') {
+      return '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin
+        + ' dB；不通过：其余；灰色为无数据。';
+    }
+    return (mode === 'rsrp' ? 'RSRP' : 'SINR') + ' 分档着色，阈值 '
+      + state.thresholds[mode].join(' / ') + (mode === 'rsrp' ? ' dBm' : ' dB') + '。';
+  }
+
+  function kmlCoord(p) {
+    var lon = Number(p.lon), lat = Number(p.lat), alt = Number(p.alt);
+    if (!isFinite(lon) || !isFinite(lat)) return null;
+    if (!isFinite(alt)) alt = 0;
+    return lon.toFixed(6) + ',' + lat.toFixed(6) + ',' + alt.toFixed(0);
+  }
+
+  function buildKml(points, title) {
+    var mode = state.colorMode;
+    var runs = [];
+    var cur = null;
+
+    // 按「相邻两点」切段：断点或颜色变化就结束当前段
+    for (var i = 0; i < points.length; i++) {
+      var p = points[i];
+      if (i === 0) { cur = { color: null, pts: [p] }; continue; }
+      var prev = points[i - 1];
+      if (engine._isGap(prev, p)) { if (cur && cur.color) runs.push(cur); cur = { color: null, pts: [p] }; continue; }
+      var c = segmentColorOf(prev, p, mode);
+      if (!cur.color) cur.color = c;
+      if (c !== cur.color) {
+        runs.push(cur);
+        cur = { color: c, pts: [prev, p] };
+      } else {
+        cur.pts.push(p);
+      }
+    }
+    if (cur && cur.color) runs.push(cur);
+
+    var styles = {};
+    var styleXml = '';
+    var body = '';
+    var seq = 0;
+    for (var r = 0; r < runs.length; r++) {
+      var run = runs[r];
+      if (!run.pts || run.pts.length < 2) continue;
+      if (!styles[run.color]) {
+        styles[run.color] = 's' + (seq++);
+        styleXml += '  <Style id="' + styles[run.color] + '"><LineStyle><color>'
+          + kmlColor(run.color) + '</color><width>4</width></LineStyle></Style>\n';
+      }
+      var coords = [];
+      for (var k = 0; k < run.pts.length; k++) {
+        var cc = kmlCoord(run.pts[k]);
+        if (cc) coords.push(cc);
+      }
+      if (coords.length < 2) continue;
+      body += '  <Placemark><styleUrl>#' + styles[run.color] + '</styleUrl>'
+        + '<LineString><tessellate>1</tessellate><coordinates>'
+        + coords.join(' ') + '</coordinates></LineString></Placemark>\n';
+    }
+
+    function marker(name, p) {
+      var c = p ? kmlCoord(p) : null;
+      if (!c) return '';
+      return '  <Placemark><name>' + name + '</name><Point><coordinates>'
+        + c + '</coordinates></Point></Placemark>\n';
+    }
+
+    return '<?xml version="1.0" encoding="UTF-8"?>\n'
+      + '<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document>\n'
+      + '  <name>' + xmlEsc(title) + '</name>\n'
+      + '  <description>' + xmlEsc(kmlLegend(mode)) + '</description>\n'
+      + styleXml + body
+      + marker('起点', points[0])
+      + marker('终点', points[points.length - 1])
+      + '</Document>\n</kml>\n';
+  }
+
+  function downloadText(text, filename, mime) {
+    var blob = new Blob([text], { type: mime + ';charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  function exportKml() {
+    function emit(pts) {
+      if (!pts || !pts.length) { toast('没有可导出的轨迹点', 'err'); return; }
+      var sid = state.sessionId || 'current';
+      var name = (state.sessionName || 'CPE 路测轨迹') + ' · ' + sid;
+      downloadText(buildKml(pts, name), 'track_' + sid + '.kml',
+        'application/vnd.google-earth.kml+xml');
+      toast('已导出 KML · ' + pts.length + ' 个点', 'ok');
+    }
+    if (state.sessionId) {
+      getJson(BASE + '/data/history?limit=100000&session_id=' + encodeURIComponent(state.sessionId))
+        .then(function (d) { emit((d && d.points) || []); })
+        .catch(function () { toast('导出失败', 'err'); });
+    } else {
+      emit(engine.points.slice());
+    }
+  }
+
   function bindUI() {
     // 面板折叠
     var heads = document.querySelectorAll('.panel-head[data-toggle]');
@@ -942,6 +1067,8 @@
       a.download = 'track_export.csv';
       document.body.appendChild(a); a.click(); a.remove();
     });
+
+    $('btnExportKml').addEventListener('click', exportKml);
 
     // 缩放控件
     $('btnZoomIn').addEventListener('click', function () { engine.setZoom(engine.zoom + 1); });

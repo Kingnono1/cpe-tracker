@@ -268,13 +268,19 @@ select:focus, input:focus {
 .panel.collapsed .caret { transform: rotate(-90deg); }
 .panel.collapsed .panel-body { display: none; }
 
-.panel-body { padding: 11px 12px; }
+.panel-body { padding: 9px 12px; }
 
 /* 图例：并进右侧面板，紧跟着色指标 */
 .legend-list { padding: 1px 0; }
 .legend-list .legend-row { padding: 1.5px 0; font-size: 11px; }
 .legend-list .legend-row .swatch { width: 18px; height: 8px; }
 .legend-list .legend-row .val { font-size: 10px; }
+/* 色阶模式 5 档两列排布，省一半高度 */
+.legend-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 8px;
+}
 
 /* 左右两栏：左＝地图，右＝设备与数据。
    用「栏」而不是各自绝对定位，两个面板才能自动上下排列、互不重叠。 */
@@ -323,7 +329,7 @@ select:focus, input:focus {
   background-clip: padding-box;
 }
 
-.field { margin-bottom: 11px; }
+.field { margin-bottom: 10px; }
 .field:last-child { margin-bottom: 0; }
 
 .field > label {
@@ -331,7 +337,7 @@ select:focus, input:focus {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-2);
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   letter-spacing: .2px;
 }
 
@@ -386,7 +392,7 @@ select:focus, input:focus {
 .divider {
   height: 1px;
   background: var(--border);
-  margin: 11px -12px;
+  margin: 10px -12px;
 }
 
 /* 分段控件 */
