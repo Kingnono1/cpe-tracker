@@ -2,7 +2,7 @@
 
 本地优先的 CPE 路测工具：采集 RSRP/SINR/经纬度，按信号质量绘制红绿轨迹，按会话导出完整 CSV。
 
-当前开发与发布范围：**Windows only**。
+发布范围：**Windows**（安装包 / 便携版）+ **Ubuntu、Debian**（`.deb`，浏览器界面）。
 
 ## 开发模式
 
@@ -66,6 +66,17 @@ python scripts\build.py --no-installer --zip
 ```text
 ..\release\CPE-Tracker-2.7.0-Windows-x64-portable.zip
 ```
+
+### Linux（Ubuntu / Debian）
+
+在 Linux 或 WSL 中执行：
+
+```bash
+bash packaging/build_deb.sh
+```
+
+输出 `../release/CPE-Tracker-<VERSION>-amd64.deb`。安装后从应用菜单启动，或命令行运行
+`cpe-tracker`：程序在本地起服务并打开默认浏览器，数据写到 `~/.cpe-tracker`。
 
 ## 目录约定
 
