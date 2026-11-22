@@ -178,6 +178,9 @@ html, body {
 .btn:hover { background: var(--bg-hover); border-color: var(--text-3); }
 .btn:active { background: var(--bg-active); transform: translateY(.5px); }
 
+/* 隐藏态必须压过 .btn 的 display，否则 [hidden] 不生效 */
+.btn[hidden] { display: none; }
+
 .btn.primary {
   background: var(--primary);
   border-color: var(--primary);

@@ -7,7 +7,7 @@
   <title>CPE 实时路测轨迹追踪系统 v2.7</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261122a" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261122b" />
 </head>
 
 <body>
@@ -37,7 +37,7 @@
       </span>
     </div>
 
-    <button class="btn" id="btnPause" title="暂停或恢复数据采集">⏸ 暂停采集</button>
+    <button class="btn" id="btnPause" hidden title="暂停记录：路测不结束，恢复后继续写入同一会话">⏸ 暂停记录</button>
     <button class="btn icon" id="btnPanel" title="折叠/展开控制面板">☰</button>
   </header>
 
@@ -134,8 +134,8 @@
           <div class="field">
             <label>数据源</label>
             <div class="seg" id="segSource">
-              <button data-src="auto" class="active">自动</button>
-              <button data-src="cpe">CPE 设备</button>
+              <button data-src="auto">自动</button>
+              <button data-src="cpe" class="active">CPE 设备</button>
               <button data-src="mock">模拟</button>
             </div>
             <div class="hint">无设备或无外网时，「自动」会回落到模拟数据源</div>
@@ -239,9 +239,9 @@
     <div class="toasts" id="toasts"></div>
   </div>
 
-  <script src="/static/js/coord.js?v=20261122a"></script>
-  <script src="/static/js/map-engine.js?v=20261122a"></script>
-  <script src="/static/js/app.js?v=20261122a"></script>
+  <script src="/static/js/coord.js?v=20261122b"></script>
+  <script src="/static/js/map-engine.js?v=20261122b"></script>
+  <script src="/static/js/app.js?v=20261122b"></script>
 </body>
 
 </html>

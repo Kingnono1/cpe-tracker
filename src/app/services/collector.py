@@ -94,8 +94,12 @@ class CollectorService:
         """启动采集与写入协程。"""
         if self._task is not None:
             return
-        if not self._session_id:
-            self._rotate_session("启动路测")
+        # 默认待机：没有「开始路测」就不建会话、不读设备。
+        # 只有显式打开 collect_enabled_on_start 时才自动开一次会话。
+        if not self._paused and not self._session_id:
+            self._rotate_session("启动自动采集")
+        else:
+            self._session_active = False
         self._writer_task = asyncio.create_task(self._writer_loop(), name="writer")
         self._task = asyncio.create_task(self._collect_loop(), name="collector")
         logger.info(f"采集调度器启动，间隔 {self._interval}s")
@@ -249,8 +253,13 @@ class CollectorService:
             await self._source.close()
             self._source = None
         self._healthy = False
-        self._rotate_session(f"切换数据源 {kind.value}")
+        if kind is not SourceType.AUTO:
+            self._effective = kind
+        # 空闲时切数据源只换连接参数，不凭空生成一个路测会话
+        if self._session_active:
+            self._rotate_session(f"切换数据源 {kind.value}")
         self._interval_changed.set()  # 打断当前休眠，立即重连
+        await self._bc.send_status(self.status().model_dump(mode="json"))
 
     @property
     def source_type(self) -> SourceType:
@@ -288,8 +297,10 @@ class CollectorService:
             self._source = None
         self._healthy = False
         self._last_error = None
-        self._rotate_session(f"CPE {host}")
+        if self._session_active:
+            self._rotate_session(f"CPE {host}")
         self._interval_changed.set()
+        await self._bc.send_status(self.status().model_dump(mode="json"))
 
     # ------------------------------------------------------------------
     # 控制

@@ -53,7 +53,7 @@
     passRsrpMin: -90,
     passSinrMin: 20,
     storeCrs: 'wgs84',
-    selectedSource: 'auto',
+    selectedSource: 'cpe',
     paused: false,
     lastPt: null,
     totalDist: 0,
@@ -235,7 +235,14 @@
   }
 
   function updateEmpty() {
-    $('emptyHint').style.display = engine.points.length ? 'none' : 'flex';
+    var el = $('emptyHint');
+    var empty = !engine.points.length;
+    el.style.display = empty ? 'flex' : 'none';
+    if (empty) {
+      el.querySelector('.txt').textContent = state.sessionActive
+        ? '等待采集数据…'
+        : '点「开始路测」开始记录';
+    }
   }
 
   function setBadge(el, cls, txt) {
@@ -294,6 +301,10 @@
      ================================================================ */
   function onPoint(p) {
     engine.addPoint(p, MAX_POINTS);
+    if (state.sessionActive) {
+      state.sessionPoints = (state.sessionPoints || 0) + 1;
+      renderSessionHint();
+    }
     var valid = p.valid !== false;
     if (valid) {
       if (!p.gap && state.lastPt) {
@@ -309,6 +320,15 @@
   }
 
   function backfillHistory() {
+    // 开机待机：没有会话就不回填上一次的轨迹，避免看起来像正在采集
+    if (!state.sessionId) {
+      engine.clear();
+      state.lastPt = null;
+      state.totalDist = 0;
+      updateStatusBar({ rsrp: null, sinr: null, pci: null, t: null });
+      updateEmpty();
+      return;
+    }
     var url = BASE + '/data/history?limit=5000';
     if (state.sessionId) {
       url += '&session_id=' + encodeURIComponent(state.sessionId);
@@ -384,13 +404,18 @@
     applySessionStatus(st);
 
     var ok = st.source_healthy;
+    var idle = !st.session_active;
     // 已连上设备、但 GPS 还没定位（拿不到坐标）→ 单看「已连接」会误判成在采数据
     var noFix = ok && st.source === 'cpe' && st.gps_no_fix_streak > 0;
-    setBadge($('badgeSource'), ok ? (noFix ? 'warn' : 'ok') : 'err',
-      '数据源 · ' + srcLabel(st.source)
-      + (ok ? (noFix ? ' · 等待 GPS 定位' : '') : ' · 异常'));
+    if (idle) {
+      setBadge($('badgeSource'), '', '数据源 · ' + srcLabel(st.source) + ' · 待机');
+    } else {
+      setBadge($('badgeSource'), ok ? (noFix ? 'warn' : 'ok') : 'err',
+        '数据源 · ' + srcLabel(st.source)
+        + (ok ? (noFix ? ' · 等待 GPS 定位' : '') : ' · 异常'));
+    }
 
-    if (noFix) {
+    if (noFix && !idle) {
       setCpeHint(
         '设备在线，等待 GPS 定位（已 ' + st.gps_no_fix_streak +
         ' 次）；请检查 GPS 天线是否接好、是否在露天环境', 'warn');
@@ -600,7 +625,10 @@
      控件绑定
      ================================================================ */
   function updatePauseBtn() {
-    $('btnPause').textContent = state.paused ? '▶ 恢复采集' : '⏸ 暂停采集';
+    var btn = $('btnPause');
+    // 没有进行中的路测时不存在「暂停」这回事，按钮隐藏，避免和「开始路测」看起来重复
+    btn.hidden = !state.sessionActive;
+    btn.textContent = state.paused ? '▶ 继续记录' : '⏸ 暂停记录';
   }
 
   function updateFollowBtn(on) {
@@ -617,12 +645,18 @@
 
     $('btnStartSession').disabled = state.sessionActive;
     $('btnStopSession').disabled = !state.sessionActive;
+    renderSessionHint();
+    updatePauseBtn();
+    updateEmpty();
+  }
+
+  function renderSessionHint() {
     var status = state.sessionActive
       ? (state.sessionPaused ? '已暂停' : '进行中')
       : '已结束';
     $('sessionHint').textContent = state.sessionId
       ? status + ' · ' + (state.sessionName || state.sessionId) + ' · ' + state.sessionPoints + ' 点'
-      : '未开始';
+      : '未开始 · 点「开始路测」后开始记录';
   }
 
   function applySessionStatus(st) {
@@ -737,7 +771,12 @@
     $('btnPause').addEventListener('click', function () {
       var next = !state.paused;
       postJson(BASE + '/collector/pause', { paused: next })
-        .then(function () { state.paused = next; updatePauseBtn(); })
+        .then(function () {
+          state.paused = next;
+          state.sessionPaused = next;
+          updatePauseBtn();
+          renderSessionHint();
+        })
         .catch(function () { toast('操作失败', 'err'); });
     });
 

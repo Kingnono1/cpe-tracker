@@ -120,10 +120,10 @@ class Settings(BaseSettings):
     # 采集
     # ------------------------------------------------------------------
     source_type: SourceType = Field(
-        default=SourceType.MOCK,
+        default=SourceType.CPE,
         description=(
-            "数据源：mock（默认，无需设备）/ cpe（真实设备）/ auto（先探测设备，失败降级 mock）。"
-            "接上真机后在界面点「连接设备」会自动改成 cpe。"
+            "数据源：cpe（默认，真实设备）/ mock（模拟，无需设备）/ auto（先探测设备，失败降级 mock）。"
+            "界面上的数据源选择会覆盖这里的默认值。"
         ),
     )
     collect_interval_sec: float = Field(
@@ -132,7 +132,10 @@ class Settings(BaseSettings):
         le=3600,
         description="采集与推送间隔，默认 1 秒（路测基本采样率）",
     )
-    collect_enabled_on_start: bool = Field(default=True, description="启动后是否立即开始采集")
+    collect_enabled_on_start: bool = Field(
+        default=False,
+        description="启动后是否立即开始采集。默认 False：开机待机，点「开始路测」才采集。",
+    )
     retry_backoff_max_sec: float = Field(
         default=30.0, gt=0, description="连续失败时的最大退避间隔"
     )
