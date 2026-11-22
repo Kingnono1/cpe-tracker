@@ -1,0 +1,60 @@
+{
+  "python.defaultInterpreterPath": "D:\\Software\\Anaconda\\python.exe",
+  "python.analysis.extraPaths": [
+    "${workspaceFolder}/src"
+  ],
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": [
+    "tests"
+  ],
+  "python.testing.cwd": "${workspaceFolder}",
+  "terminal.integrated.env.windows": {
+    "PYTHONPATH": "${workspaceFolder}/src"
+  },
+  "terminal.integrated.env.linux": {
+    "PYTHONPATH": "${workspaceFolder}/src"
+  },
+  "terminal.integrated.env.osx": {
+    "PYTHONPATH": "${workspaceFolder}/src"
+  },
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/*.pyc": true,
+    ".pytest_cache": true,
+    ".ruff_cache": true,
+    ".venv": true,
+    "data_dev": true,
+    "logs": true,
+    "tiles": true,
+    "build": true,
+    "dist": true,
+    "release": true
+  },
+  "search.exclude": {
+    "**/__pycache__": true,
+    ".venv": true,
+    "data_dev": true,
+    "logs": true,
+    "tiles": true,
+    "build": true,
+    "dist": true,
+    "release": true
+  },
+  "files.watcherExclude": {
+    "**/data_dev/**": true,
+    "**/logs/**": true,
+    "**/tiles/**": true,
+    "**/build/**": true,
+    "**/dist/**": true
+  },
+  "files.associations": {
+    "*.iss": "ini"
+  },
+  "editor.rulers": [
+    100
+  ],
+  "editor.formatOnSave": false,
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+  "explorer.compactFolders": false
+}

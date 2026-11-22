@@ -14,7 +14,7 @@
 set -u
 
 # 项目根目录（脚本所在目录）——所有路径都从它推出来，不写死绝对路径
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || { echo "[ERR] 无法进入目录 $ROOT"; exit 1; }
 
 # src/ 必须可导入（app.main 在这里）

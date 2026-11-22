@@ -2,7 +2,7 @@
 # Development server: backend auto-reload + browser.
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 
 export PYTHONPATH="$ROOT/src"

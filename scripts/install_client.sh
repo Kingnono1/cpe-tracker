@@ -15,6 +15,7 @@ APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DESK_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/桌面")"
 NAME="cpe-tracker.desktop"
 ICON="$ROOT/assets/icon.png"
+CLIENT="$ROOT/launchers/linux/cpe-client.sh"
 
 if [ "${1:-}" = "--uninstall" ]; then
     /bin/rm -f "$APP_DIR/$NAME" "$DESK_DIR/$NAME"
@@ -23,7 +24,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
-chmod +x "$ROOT/cpe-client.sh" 2>/dev/null
+chmod +x "$CLIENT" 2>/dev/null
 [ -f "$ICON" ] || { echo "[ERR] 缺少图标 $ICON"; exit 1; }
 mkdir -p "$APP_DIR"
 
@@ -38,8 +39,8 @@ Name[zh_CN]=CPE 轨迹追踪
 GenericName=CPE Tracker
 Comment=CPE 实时路测轨迹追踪客户端（离线地图可用）
 Comment[zh_CN]=CPE 实时路测轨迹追踪客户端（离线地图可用）
-Exec=$ROOT/cpe-client.sh start
-TryExec=$ROOT/cpe-client.sh
+Exec=$CLIENT start
+TryExec=$CLIENT
 Path=$ROOT
 Icon=$ICON
 Terminal=false
@@ -51,7 +52,7 @@ Actions=Stop;
 [Desktop Action Stop]
 Name=停止后台服务
 Name[zh_CN]=停止后台服务
-Exec=$ROOT/cpe-client.sh stop
+Exec=$CLIENT stop
 EOF
 
 if command -v desktop-file-validate >/dev/null 2>&1; then

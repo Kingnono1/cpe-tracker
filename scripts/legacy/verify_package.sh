@@ -25,8 +25,8 @@ echo "[1/6] 解压到 $WORK"
 /bin/rm -rf "$WORK"; mkdir -p "$WORK" "$HOME/.cache/tmp"
 unzip -q "$ZIP" -d "$WORK" || { echo "[ERR] 解压失败"; exit 1; }
 APP="$WORK/cpe_tracker"
-[ -d "$APP" ] || APP="$(find "$WORK" -maxdepth 2 -name run.sh -printf '%h' -quit)"
-[ -n "${APP:-}" ] && [ -f "$APP/run.sh" ] || { echo "[ERR] 包里没找到 run.sh"; exit 1; }
+[ -d "$APP" ] || APP="$(find "$WORK" -maxdepth 3 -name run_desktop.bat -printf '%h' -quit)"
+[ -n "${APP:-}" ] && [ -f "$APP/launchers/linux/run_browser.sh" ] || { echo "[ERR] 包里没找到 launchers/linux/run_browser.sh"; exit 1; }
 echo "      解压后：$(ls -a "$APP" | grep -v '^\.$\|^\.\.$' | tr '\n' ' ')"
 
 # 清掉可能占着端口的残留
@@ -36,7 +36,7 @@ PID=$(ss -lptnH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | 
 echo "[2/6] 首次启动（会自动建 .venv 并装依赖，约 1 分钟）"
 cd "$APP" || exit 1
 export TMPDIR="$HOME/.cache/tmp"
-(setsid nohup env PORT="$PORT" OPEN_BROWSER=false ./run.sh > "$WORK/run.log" 2>&1 < /dev/null &)
+(setsid nohup env PORT="$PORT" OPEN_BROWSER=false ./launchers/linux/run_browser.sh > "$WORK/run.log" 2>&1 < /dev/null &)
 READY=0
 for _ in $(seq 1 240); do
     sleep 1

@@ -9,7 +9,7 @@
 # =====================================================================
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || { echo "[ERR] 无法进入目录 $ROOT"; exit 1; }
 export PYTHONPATH="$ROOT/src"
 export OPEN_BROWSER=false

@@ -2,10 +2,11 @@ CPE 实时路测轨迹追踪系统  v2.7  使用说明
 ==================================================
 
 一、怎么启动
-  Windows    : 双击 run.bat
-  Linux/macOS: 在本目录执行   ./run.sh
-  首次启动会自动创建虚拟环境并安装依赖（约 1 分钟，需要联网），之后都是几秒。
-  服务就绪后浏览器会自动打开 http://127.0.0.1:8080
+  Windows    : 双击 run_desktop.bat
+  Linux/macOS: 在本目录执行   ./launchers/linux/run_desktop.sh
+  桌面模式需要 Python 3.11+ 和 pywebview；首次使用按第十节安装依赖。
+  如果使用 release 里的 CPE-Tracker.exe，则不需要安装 Python。
+  桌面模式会直接打开独立窗口；旧浏览器模式才会打开 http://127.0.0.1:8080
 
 二、不接设备也能用
   默认就是「模拟数据源」，不需要 CPE、不需要外网，打开就能看到完整界面和轨迹效果。
@@ -48,8 +49,8 @@ CPE 实时路测轨迹追踪系统  v2.7  使用说明
 七、常见问题
   1) 提示端口被占用（8080 already in use）
      上一次没关干净。关掉窗口重开，或换端口：
-       Linux   : PORT=8081 ./run.sh
-       Windows : set PORT=8081 && run.bat
+       Linux   : PORT=8081 ./launchers/linux/run_browser.sh
+       Windows : set PORT=8081 && launchers\windows\run_browser.bat
   2) 提示找不到 Python 或版本太低
      需要 Python 3.11 以上。Windows 安装时务必勾选 "Add Python to PATH"。
   3) 装依赖时报「设备上没有空间」
@@ -81,8 +82,8 @@ CPE 实时路测轨迹追踪系统  v2.7  使用说明
 
 十、桌面窗口模式（无浏览器地址栏）
   Windows : 双击 run_desktop.bat
-  调试    : 运行 run_desktop_debug.bat，能看到完整报错
-  Linux   : ./run_desktop.sh
+  调试    : 运行 launchers\windows\run_desktop_debug.bat，能看到完整报错
+  Linux   : ./launchers/linux/run_desktop.sh
   依赖    : python3 -m pip install pywebview
             sudo apt install python3-gi gir1.2-webkit2-4.0
   说明    : 仍然是原来的界面，只是包在独立窗口里；关闭窗口即停止本次服务。

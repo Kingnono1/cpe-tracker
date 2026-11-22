@@ -9,12 +9,12 @@ run_dev.bat
 ```
 
 Codex 协作规则见 `AGENTS.md`；更完整的开发/发布说明见
-`docs/05-Codex开发与发布指南.md`。
+`docs/05-Codex开发与发布指南.md`；VS Code 操作见 `docs/06-VSCode开发指南.md`。
 
 或 Linux/macOS：
 
 ```bash
-./run_dev.sh
+./launchers/linux/run_dev.sh
 ```
 
 - 后端：`uvicorn --reload`，改 `src/app/*.py` 自动重载；
@@ -31,7 +31,13 @@ run_desktop.bat
 独立窗口，无浏览器地址栏。调试用：
 
 ```bat
-run_desktop_debug.bat
+launchers\windows\run_desktop_debug.bat
+```
+
+Linux/macOS：
+
+```bash
+./launchers/linux/run_desktop.sh
 ```
 
 界面顶栏会显示当前运行模式：`开发模式` / `源码桌面` / `便携版` / `发布版`；
@@ -78,9 +84,20 @@ src/app/          后端
 web/              前端
 assets/           图标
 packaging/        PyInstaller spec + Inno Setup 脚本
+launchers/        Linux / 调试 / 旧浏览器启动脚本
 scripts/build.py  一键构建
+docs/             使用、Codex、VS Code 文档
+.vscode/          任务、调试、推荐扩展
 tests/            单元测试
 VERSION           唯一版本号
+```
+
+根目录只保留三个主入口：
+
+```text
+run_dev.bat
+run_desktop.bat
+build_installer.bat
 ```
 
 程序资源与用户数据分离：

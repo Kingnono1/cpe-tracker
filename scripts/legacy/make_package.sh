@@ -9,7 +9,7 @@
 #   ./scripts/make_package.sh -o /tmp/x.zip
 #
 # 为什么默认不带 .venv：它 75~500MB，且 bin/python 软链和 pyvenv.cfg 都绑定
-# 本机解释器路径，换台机器必然断链。对方首次运行 ./run.sh 会自动建环境装依赖。
+# 本机解释器路径，换台机器必然断链。对方首次运行 ./launchers/linux/run_browser.sh 会自动建环境装依赖。
 #
 # 为什么默认不带 data/：里面有真实设备 SN 与现场轨迹；对方拿到也没用。
 # 为什么默认不带 .env：里面有你的 CPE IP、账号和密码密文。
@@ -97,8 +97,7 @@ copy_item() {
 }
 
 # 必须项
-for item in run.sh run.bat run_dev.sh run_dev.bat run_desktop.sh run_desktop.bat \
-            run_desktop_debug.bat build_installer.bat cpe-client.sh assets packaging \
+for item in run_dev.bat run_desktop.bat build_installer.bat launchers assets packaging \
             pyproject.toml VERSION README.md .env.example docs src web scripts; do
     copy_item "$item"
 done
@@ -152,7 +151,7 @@ CPE 实时路测轨迹追踪系统  v2.6  使用说明
 
 一、怎么启动
   Windows    : 双击 run.bat
-  Linux/macOS: 在本目录执行   ./run.sh
+  Linux/macOS: 在本目录执行   ./launchers/linux/run_desktop.sh
   首次启动会自动创建虚拟环境并安装依赖（约 1 分钟，需要联网），之后都是几秒。
   服务就绪后浏览器会自动打开 http://127.0.0.1:8080
 
@@ -226,8 +225,8 @@ EOT
 七、常见问题
   1) 提示端口被占用（8080 already in use）
      上一次没关干净。关掉窗口重开，或换端口：
-       Linux   : PORT=8081 ./run.sh
-       Windows : set PORT=8081 && run.bat
+       Linux   : PORT=8081 ./launchers/linux/run_browser.sh
+       Windows : set PORT=8081 && launchers\windows\run_browser.bat
   2) 提示找不到 Python 或版本太低
      需要 Python 3.11 以上。Windows 安装时务必勾选 "Add Python to PATH"。
   3) 装依赖时报「设备上没有空间」
@@ -252,7 +251,7 @@ find "$STAGE" -name '__pycache__' -type d -prune -exec /bin/rm -rf {} + 2>/dev/n
 find "$STAGE" -name '*.pyc' -delete 2>/dev/null
 /bin/rm -rf "$STAGE"/.Trash-* "$STAGE"/.workbuddy "$STAGE"/data_backup_* 2>/dev/null
 /bin/rm -f "$STAGE/新建文件.txt" 2>/dev/null
-chmod +x "$STAGE/run.sh" "$STAGE/run_desktop.sh" "$STAGE/cpe-client.sh" "$STAGE"/scripts/*.sh 2>/dev/null
+chmod +x "$STAGE/launchers/linux/"*.sh "$STAGE"/scripts/*.sh 2>/dev/null
 
 # 确保 .venv 绝不会被打进去（哪怕上面规则变了）
 if [ -e "$STAGE/.venv" ]; then
@@ -278,6 +277,6 @@ echo "     大小：$SIZE    条目：$FILES"
 echo "     .venv / __pycache__ / 日志 / 回收站 目录均已排除"
 echo
 echo "[INFO] 对方解压后："
-echo "       Linux/macOS : cd $NAME && ./run.sh"
-echo "       Windows     : 双击 run.bat"
+echo "       Linux/macOS : cd $NAME && ./launchers/linux/run_desktop.sh"
+echo "       Windows     : 双击 run_desktop.bat"
 echo "       首次运行会自动创建 .venv 并安装依赖（约 1 分钟，需联网）"

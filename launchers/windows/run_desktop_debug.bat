@@ -1,8 +1,7 @@
 @echo off
 setlocal
 
-set "ROOT=%~dp0"
-if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
+for %%I in ("%~dp0..\..") do set "ROOT=%%~fI"
 cd /d "%ROOT%"
 set "PYTHONPATH=%ROOT%\src"
 if not defined PORT set "PORT=8080"

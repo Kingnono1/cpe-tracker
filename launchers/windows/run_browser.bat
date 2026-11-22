@@ -11,8 +11,7 @@ setlocal EnableDelayedExpansion
 :: 分发时建议不带 .venv，首次运行会自动创建并安装依赖。
 :: =====================================================================
 
-set "ROOT=%~dp0"
-if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
+for %%I in ("%~dp0..\..") do set "ROOT=%%~fI"
 cd /d "%ROOT%" || (
     echo [ERR] 无法进入目录 %ROOT%
     pause

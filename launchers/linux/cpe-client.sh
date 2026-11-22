@@ -7,11 +7,11 @@
 # =====================================================================
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 case "${1:-start}" in
     start)
-        exec "$ROOT/run_desktop.sh"
+        exec "$ROOT/launchers/linux/run_desktop.sh"
         ;;
     stop)
         pkill -f "app.desktop" 2>/dev/null || true
