@@ -16,7 +16,7 @@
 # =====================================================================
 set -u -o pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NAME="cpe_tracker"
 OUT=""
 WITH_DATA=0
@@ -99,7 +99,7 @@ copy_item() {
 # 必须项
 for item in run.sh run.bat run_dev.sh run_dev.bat run_desktop.sh run_desktop.bat \
             run_desktop_debug.bat build_installer.bat cpe-client.sh assets packaging \
-            pyproject.toml VERSION README.md .env.example overview.md src web scripts; do
+            pyproject.toml VERSION README.md .env.example docs src web scripts; do
     copy_item "$item"
 done
 

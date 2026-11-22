@@ -11,7 +11,7 @@
 # =====================================================================
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ZIP="${1:-$(dirname "$ROOT")/cpe_tracker_portable_$(date +%Y%m%d).zip}"
 PORT="${PORT:-8099}"
 WORK="${WORK:-$HOME/.cache/pkgverify}"
