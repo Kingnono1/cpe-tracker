@@ -285,7 +285,7 @@ select:focus, input:focus {
   pointer-events: none;
 }
 .dock-left { left: 14px; bottom: calc(70px + var(--ticker-h)); }   /* 让开状态栏与采样栏 */
-.dock-right { right: 14px; bottom: calc(86px + var(--ticker-h)); }   /* 右侧还要让开缩放按钮 */
+.dock-right { right: 14px; bottom: 14px; }   /* 一路到底：设备与数据一次显示完整 */
 
 .dock > .panel {
   position: static;
@@ -607,7 +607,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
 /* 缩放控件 */
 .zoom-ctrl {
   position: absolute;
-  right: 14px;
+  right: calc(14px + 268px + 14px);   /* 右栏左侧，不再压住面板 */
   bottom: calc(22px + var(--ticker-h));
   display: flex;
   flex-direction: column;
@@ -641,7 +641,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
 /* 比例尺 */
 .scalebar {
   position: absolute;
-  right: 58px;
+  right: calc(14px + 268px + 54px);
   bottom: calc(26px + var(--ticker-h));
   z-index: 20;
   font-size: 10.5px;
@@ -767,6 +767,9 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
 @media (max-width: 880px) {
   #ctrlPanel { width: 226px; }
   .dock { width: 230px; }
+  .dock-right { bottom: calc(14px + var(--ticker-h)); }
+  .zoom-ctrl { right: 258px; }
+  .scalebar { right: 298px; }
   #legendPanel { display: none; }
   .statusbar { flex-wrap: wrap; max-width: calc(100vw - 28px); }
   .brand .title { display: none; }
