@@ -503,15 +503,18 @@ select:focus, input:focus {
 .ticker {
   position: absolute;
   left: 14px;
-  right: 14px;
+  right: auto;
+  width: 620px;
+  max-width: calc(100vw - 306px);   /* 窗口变窄时收窄，避免压到右侧面板 */
   bottom: 14px;
   height: var(--ticker-h);
   display: flex;
   flex-direction: column;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, .42);
+  border: 1px solid rgba(148, 163, 184, .28);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  box-shadow: none;
+  backdrop-filter: blur(3px);
   z-index: 20;
   overflow: hidden;
 }
@@ -522,8 +525,8 @@ select:focus, input:focus {
   gap: 8px;
   height: 30px;
   padding: 0 12px;
-  background: var(--bg-surface-2);
-  border-bottom: 1px solid var(--border);
+  background: rgba(248, 250, 252, .38);
+  border-bottom: 1px solid rgba(148, 163, 184, .22);
   flex: none;
 }
 
@@ -544,9 +547,9 @@ select:focus, input:focus {
 .tk-toggle {
   width: 22px;
   height: 22px;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(148, 163, 184, .35);
   border-radius: 4px;
-  background: var(--bg-surface);
+  background: rgba(255, 255, 255, .55);
   color: var(--text-3);
   font-size: 9px;
   line-height: 1;
@@ -767,6 +770,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
   #legendPanel { display: none; }
   .statusbar { flex-wrap: wrap; max-width: calc(100vw - 28px); }
   .brand .title { display: none; }
+  .ticker { width: auto; right: 14px; }
   .tk-row { grid-template-columns: 26px 70px 68px 56px 56px 42px; }
   .tk-lon, .tk-lat { display: none; }
 }
