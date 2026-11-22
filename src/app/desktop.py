@@ -109,6 +109,43 @@ def _write_startup_error() -> None:
         pass
 
 
+class DesktopApi:
+    """暴露给页面脚本的桌面能力：导出时弹出系统「另存为」对话框。"""
+
+    def choose_save_path(self, filename: str) -> dict[str, object]:
+        """弹出保存对话框，返回用户选择的路径。"""
+        try:
+            import webview
+
+            window = webview.windows[0] if webview.windows else None
+            if window is None:
+                return {"ok": False, "error": "窗口尚未就绪"}
+            suffix = Path(filename).suffix or ".txt"
+            label = f"{suffix.lstrip('.').upper()} 文件 (*{suffix})"
+            result = window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                save_filename=filename,
+                file_types=(label, "所有文件 (*.*)"),
+            )
+        except Exception as exc:  # noqa: BLE001 - 对话框异常不能中断导出
+            logger.exception("打开保存对话框失败")
+            return {"ok": False, "error": str(exc)}
+
+        if not result:
+            return {"ok": True, "canceled": True}
+        path = result if isinstance(result, str) else result[0]
+        return {"ok": True, "path": path}
+
+    def write_text(self, path: str, content: str) -> dict[str, object]:
+        """把导出的文本写入用户选定的文件。"""
+        try:
+            Path(path).write_text(content, encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("写入导出文件失败")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "path": path}
+
+
 def run_desktop() -> None:
     """启动本地服务并打开独立桌面窗口。"""
     setup_logging()
@@ -162,6 +199,7 @@ def run_desktop() -> None:
             min_size=(1024, 640),
             confirm_close=False,
             text_select=True,
+            js_api=DesktopApi(),
         )
 
         def _on_closed(*_args: object) -> None:

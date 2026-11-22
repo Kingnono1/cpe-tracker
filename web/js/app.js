@@ -916,21 +916,79 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
   }
 
-  function exportKml() {
-    function emit(pts) {
-      if (!pts || !pts.length) { toast('没有可导出的轨迹点', 'err'); return; }
-      var sid = state.sessionId || 'current';
-      var name = (state.sessionName || 'CPE 路测轨迹') + ' · ' + sid;
-      downloadText(buildKml(pts, name), 'track_' + sid + '.kml',
-        'application/vnd.google-earth.kml+xml');
-      toast('已导出 KML · ' + pts.length + ' 个点', 'ok');
+  /**
+   * 选保存位置：桌面窗口走系统「另存为」，浏览器走文件保存选择器，
+   * 都不支持时退回普通下载。
+   */
+  async function pickSaveTarget(filename, mime) {
+    var api = window.pywebview && window.pywebview.api;
+    if (api && api.choose_save_path) {
+      var r = await api.choose_save_path(filename);
+      if (!r || r.canceled) return { canceled: true };
+      if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
+      return { kind: 'desktop', path: r.path };
     }
-    if (state.sessionId) {
-      getJson(BASE + '/data/history?limit=100000&session_id=' + encodeURIComponent(state.sessionId))
-        .then(function (d) { emit((d && d.points) || []); })
-        .catch(function () { toast('导出失败', 'err'); });
-    } else {
-      emit(engine.points.slice());
+    if (window.showSaveFilePicker) {
+      try {
+        var ext = '.' + filename.split('.').pop();
+        var accept = {};
+        accept[mime] = [ext];
+        var handle = await window.showSaveFilePicker({
+          suggestedName: filename,
+          types: [{ description: filename.split('.').pop().toUpperCase(), accept: accept }]
+        });
+        return { kind: 'fsp', handle: handle };
+      } catch (e) {
+        if (e && e.name === 'AbortError') return { canceled: true };
+        return { kind: 'download' };
+      }
+    }
+    return { kind: 'download' };
+  }
+
+  async function writeExport(target, filename, mime, text) {
+    if (target.kind === 'desktop') {
+      var r = await window.pywebview.api.write_text(target.path, text);
+      if (!r || !r.ok) throw new Error((r && r.error) || '写入文件失败');
+      return r.path || target.path;
+    }
+    if (target.kind === 'fsp') {
+      var w = await target.handle.createWritable();
+      await w.write(text);
+      await w.close();
+      return target.handle.name;
+    }
+    downloadText(text, filename, mime);
+    return '';
+  }
+
+  async function exportKml() {
+    var sid = state.sessionId || 'current';
+    var filename = 'track_' + sid + '.kml';
+    var mime = 'application/vnd.google-earth.kml+xml';
+    // 没有任何数据时先提示，免得白弹一次保存对话框
+    if (!state.sessionId && !engine.points.length) {
+      toast('没有可导出的轨迹点', 'err');
+      return;
+    }
+    try {
+      var target = await pickSaveTarget(filename, mime);
+      if (target.canceled) return;
+
+      var pts;
+      if (state.sessionId) {
+        var d = await getJson(BASE + '/data/history?limit=100000&session_id=' + encodeURIComponent(state.sessionId));
+        pts = (d && d.points) || [];
+      } else {
+        pts = engine.points.slice();
+      }
+      if (!pts.length) { toast('没有可导出的轨迹点', 'err'); return; }
+
+      var name = (state.sessionName || 'CPE 路测轨迹') + ' · ' + sid;
+      var saved = await writeExport(target, filename, mime, buildKml(pts, name));
+      toast(saved ? '已导出：' + saved : '已导出 KML · ' + pts.length + ' 个点', 'ok');
+    } catch (e) {
+      toast((e && e.message) || '导出失败', 'err');
     }
   }
 
@@ -1059,13 +1117,20 @@
       this.value = '';
     });
 
-    $('btnExport').addEventListener('click', function () {
-      var a = document.createElement('a');
+    $('btnExport').addEventListener('click', async function () {
       var url = BASE + '/data/export.csv';
       if (state.sessionId) url += '?session_id=' + encodeURIComponent(state.sessionId);
-      a.href = url;
-      a.download = 'track_export.csv';
-      document.body.appendChild(a); a.click(); a.remove();
+      try {
+        var target = await pickSaveTarget('track_export.csv', 'text/csv');
+        if (target.canceled) return;
+        var res = await fetch(url);
+        if (!res.ok) throw new Error('导出失败');
+        var text = await res.text();
+        var saved = await writeExport(target, 'track_export.csv', 'text/csv', text);
+        toast(saved ? '已导出：' + saved : '已导出 CSV', 'ok');
+      } catch (e) {
+        toast((e && e.message) || '导出失败', 'err');
+      }
     });
 
     $('btnExportKml').addEventListener('click', exportKml);
