@@ -54,8 +54,10 @@ build_installer.bat
 输出：
 
 ```text
-release\CPE-Tracker-2.7.0-Setup.exe
+..\release\CPE-Tracker-2.7.0-Setup.exe
 ```
+
+发布产物放在仓库外的 `Prj3_Tracer\release\`，不会混进源码目录。
 
 只打便携 zip：
 
@@ -64,6 +66,10 @@ python scripts\build.py --no-installer --zip
 ```
 
 便携 zip 内含 `portable.flag`，解压后数据写在 exe 旁边；`dist/` 目录本身是发布版。
+
+```text
+..\release\CPE-Tracker-2.7.0-Windows-x64-portable.zip
+```
 
 ## 目录约定
 

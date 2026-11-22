@@ -14,5 +14,5 @@ if errorlevel 1 (
 )
 
 echo.
-echo [OK] Check the release folder.
+echo [OK] Check ..\release folder.
 pause

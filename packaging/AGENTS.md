@@ -7,7 +7,7 @@ scripts/build.py
   -> pytest
   -> PyInstaller (CPE-Tracker.spec)
   -> Inno Setup (installer.iss)
-  -> release/
+  -> ../release/（仓库外）
 ```
 
 ## 规则

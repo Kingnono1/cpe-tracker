@@ -43,7 +43,7 @@ packaging/AGENTS.md
 3. 运行 python scripts/build.py --no-installer --zip；
 4. 启动 dist/CPE-Tracker/CPE-Tracker.exe 验证；
 5. 如果本机装了 Inno Setup，运行 build_installer.bat；
-6. 检查 release 产物，并确认没有提交 data/logs/tiles/.env。
+6. 检查项目根 `release/` 产物，并确认没有提交 data/logs/tiles/.env。
 ```
 
 ## 5. 两种模式的区别

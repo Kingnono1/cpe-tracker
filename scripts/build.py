@@ -64,7 +64,8 @@ def main() -> int:
         print("[ERR] 没有找到 dist/CPE-Tracker/CPE-Tracker.exe")
         return 1
 
-    release = ROOT / "release"
+    # 发布产物放在仓库外：Prj3_Tracer/release，源码目录保持干净。
+    release = ROOT.parent / "release"
     release.mkdir(exist_ok=True)
 
     if args.zip:
@@ -89,7 +90,7 @@ def main() -> int:
         else:
             run([str(iscc), f"/DAppVersion={VERSION}",
                  str(ROOT / "packaging" / "installer.iss")])
-            print(f"[OK] 安装包：release/CPE-Tracker-{VERSION}-Setup.exe")
+            print(f"[OK] 安装包：{release / f'CPE-Tracker-{VERSION}-Setup.exe'}")
 
     print("[DONE]")
     return 0

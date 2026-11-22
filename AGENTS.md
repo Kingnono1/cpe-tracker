@@ -77,11 +77,11 @@ python scripts/build.py --no-installer --zip
 产物：
 
 ```text
-release/CPE-Tracker-<VERSION>-Windows-x64-portable.zip
-release/CPE-Tracker-<VERSION>-Setup.exe
+../release/CPE-Tracker-<VERSION>-Windows-x64-portable.zip
+../release/CPE-Tracker-<VERSION>-Setup.exe
 ```
 
-`release/`、`dist/`、`build/` 都是构建产物，不提交 Git。
+发布产物放在仓库外的 `Prj3_Tracer/release/`；`dist/`、`build/` 也是构建产物，不提交 Git。
 
 ## 3. 目录职责
 
