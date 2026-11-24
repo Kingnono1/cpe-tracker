@@ -378,6 +378,25 @@ select:focus, input:focus {
 .cpe-form .note { font-size: 10.5px; color: var(--text-3); line-height: 1.5; margin-top: 5px; }
 .cpe-form .note b { color: var(--text-2); }
 
+/* ---- 辐射扇区表单：经纬度 / 朝向 / 夹角 / 距离 ---- */
+.sector-form {
+  padding: 9px 10px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .06);
+}
+.sector-form > label { display: flex; align-items: center; gap: 6px; }
+.sector-form input[type="number"] {
+  width: 100%;
+  cursor: text;
+}
+.sector-form .row { margin-top: 6px; }
+.sector-form .row:first-of-type { margin-top: 0; }
+.sector-form .hint { word-break: break-all; }
+.sector-form .hint.ok { color: var(--sig-1); }
+.sector-form .hint.err { color: var(--danger); }
+
 .row { display: flex; gap: 6px; align-items: center; }
 .row > * { flex: 1; min-width: 0; }
 .row > .fixed { flex: none; }

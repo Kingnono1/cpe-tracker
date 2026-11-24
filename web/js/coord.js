@@ -141,6 +141,37 @@
     return 2 * R * Math.asin(Math.sqrt(a));
   }
 
+  /**
+   * 从起点沿指定方位角前进指定距离，返回终点经纬度。
+   *
+   * 用球面大圆公式，画扇区外弧时每个弧点都按真实地理距离计算，
+   * 不能直接按经纬度线性缩放，否则高纬度和远距离会明显变形。
+   *
+   * @param {number} lon 起点经度
+   * @param {number} lat 起点纬度
+   * @param {number} bearingDeg 方位角（正北 0°，顺时针）
+   * @param {number} distanceM 距离（米）
+   * @returns {[number, number]} 终点 [lon, lat]，经度归一到 -180~180
+   */
+  function destination(lon, lat, bearingDeg, distanceM) {
+    var R = 6371008.8;
+    var br = bearingDeg * PI / 180;
+    var p1 = lat * PI / 180;
+    var l1 = lon * PI / 180;
+    var d = distanceM / R;
+
+    var p2 = Math.asin(Math.sin(p1) * Math.cos(d) +
+      Math.cos(p1) * Math.sin(d) * Math.cos(br));
+    var l2 = l1 + Math.atan2(
+      Math.sin(br) * Math.sin(d) * Math.cos(p1),
+      Math.cos(d) - Math.sin(p1) * Math.sin(p2)
+    );
+
+    var outLon = l2 * 180 / PI;
+    outLon = ((outLon + 540) % 360) - 180;
+    return [outLon, p2 * 180 / PI];
+  }
+
   global.Coord = {
     outOfChina: outOfChina,
     wgs84ToGcj02: wgs84ToGcj02,
@@ -149,6 +180,7 @@
     project: project,
     unproject: unproject,
     distanceM: distanceM,
+    destination: destination,
     TILE: TILE,
     MAX_LAT: MAX_LAT
   };

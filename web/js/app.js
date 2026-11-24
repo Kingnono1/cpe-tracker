@@ -70,6 +70,8 @@
   var ws = null;
   var wsRetry = 0;
   var heartbeatTimer = null;
+  var sectorUserTouched = false;
+  var sectorLiveTimer = null;
 
   /* ================================================================
      工具函数
@@ -992,6 +994,95 @@
     }
   }
 
+  /* ================================================================
+     辐射扇区
+     ================================================================ */
+  function fmtAngle(v) {
+    return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : v.toFixed(1);
+  }
+
+  /** 读取并校验扇区输入，返回 {spec} 或 {error}。 */
+  function readSectorInputs() {
+    var lon = parseFloat($('sectorLon').value);
+    var lat = parseFloat($('sectorLat').value);
+    var az = parseFloat($('sectorAzimuth').value);
+    var angle = parseFloat($('sectorAngle').value);
+    var radius = parseFloat($('sectorRadius').value);
+
+    if (!isFinite(lon) || lon < -180 || lon > 180) return { error: '经度需在 -180 ~ 180 之间' };
+    if (!isFinite(lat) || lat < -90 || lat > 90) return { error: '纬度需在 -90 ~ 90 之间' };
+    if (!isFinite(az) || az < 0 || az > 360) return { error: '朝向角需在 0 ~ 360° 之间' };
+    if (!isFinite(angle) || angle <= 0 || angle > 360) return { error: '夹角需在 0 ~ 360° 之间' };
+    if (!isFinite(radius) || radius <= 0) return { error: '辐射距离需大于 0 米' };
+
+    return {
+      spec: { lon: lon, lat: lat, azimuth: az, angle: angle, radiusM: radius }
+    };
+  }
+
+  /** 基点是否落在当前视口内（避免点了绘制却看不到扇区）。 */
+  function sectorBaseVisible(spec) {
+    var ll = Coord.convert(spec.lon, spec.lat, 'wgs84', engine.source.crs);
+    var w = Coord.project(ll[0], ll[1]);
+    var p = engine.worldToScreen(w[0], w[1]);
+    return p[0] >= 0 && p[0] <= engine.width && p[1] >= 0 && p[1] <= engine.height;
+  }
+
+  /**
+   * 应用扇区参数。
+   * @param {Object} [opts] {notify:boolean 校验失败时弹提示, center:boolean 是否强制居中}
+   * @returns {Object|null} 生效的扇区
+   */
+  function applySector(opts) {
+    opts = opts || {};
+    var hint = $('sectorHint');
+    var r = readSectorInputs();
+
+    if (r.error) {
+      hint.textContent = r.error;
+      hint.className = 'hint err';
+      if (opts.notify) toast(r.error, 'err');
+      return null;
+    }
+
+    var sec = engine.setSector(r.spec);
+    if (!sec) {
+      hint.textContent = '扇区参数无效';
+      hint.className = 'hint err';
+      if (opts.notify) toast('扇区参数无效', 'err');
+      return null;
+    }
+
+    if (opts.center || !sectorBaseVisible(sec)) {
+      engine.setCenter(sec.lon, sec.lat);
+    }
+
+    hint.className = 'hint ok';
+    hint.textContent = '朝向 ' + fmtAngle(sec.azimuth) + '° · 夹角 ' +
+      fmtAngle(sec.angle) + '° · 半径 ' + fmtDist(sec.radiusM);
+    return sec;
+  }
+
+  /** 输入变化后延迟重绘；输入不完整时静默跳过，保留上一次扇区。 */
+  function scheduleSectorApply() {
+    if (sectorLiveTimer) clearTimeout(sectorLiveTimer);
+    sectorLiveTimer = setTimeout(function () {
+      sectorLiveTimer = null;
+      if (!readSectorInputs().error) applySector({});
+    }, 250);
+  }
+
+  /** 写入默认基点/参数；用户改过经纬度后不再覆盖。 */
+  function initSectorDefaults(lon, lat) {
+    if (!sectorUserTouched) {
+      $('sectorLon').value = lon.toFixed(6);
+      $('sectorLat').value = lat.toFixed(6);
+    }
+    if (!$('sectorAzimuth').value) $('sectorAzimuth').value = '0';
+    if (!$('sectorAngle').value) $('sectorAngle').value = '65';
+    if (!$('sectorRadius').value) $('sectorRadius').value = '500';
+  }
+
   function bindUI() {
     // 面板折叠
     var heads = document.querySelectorAll('.panel-head[data-toggle]');
@@ -1081,6 +1172,30 @@
     $('btnLine').addEventListener('click', function () {
       engine.showLine = !engine.showLine;
       engine.invalidate();
+    });
+
+    // 辐射扇区：任意输入变化即时预览，按钮/回车强制绘制并居中
+    var sectorInputs = ['sectorLon', 'sectorLat', 'sectorAzimuth', 'sectorAngle', 'sectorRadius'];
+    for (var si = 0; si < sectorInputs.length; si++) {
+      (function (id) {
+        var el = $(id);
+        el.addEventListener('input', function () {
+          if (id === 'sectorLon' || id === 'sectorLat') sectorUserTouched = true;
+          scheduleSectorApply();
+        });
+        el.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') applySector({ notify: true, center: true });
+        });
+      })(sectorInputs[si]);
+    }
+    $('btnSectorApply').addEventListener('click', function () {
+      applySector({ notify: true, center: true });
+    });
+    $('btnSectorClear').addEventListener('click', function () {
+      engine.clearSectors();
+      var h = $('sectorHint');
+      h.className = 'hint';
+      h.textContent = '已清除扇区，修改参数可重新绘制';
     });
 
     // 适配视野 / 清空 / 导入 / 导出
@@ -1333,6 +1448,9 @@
     if (engine && engine.points.length === 0) {
       engine.setCenter(cfg.map_default_center_lon, cfg.map_default_center_lat);
     }
+
+    // 扇区基点默认跟随地图默认中心；用户手动改过就不再覆盖
+    initSectorDefaults(cfg.map_default_center_lon, cfg.map_default_center_lat);
   }
 
   function init() {

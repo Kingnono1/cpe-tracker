@@ -111,6 +111,34 @@
             </div>
           </div>
 
+          <div class="divider"></div>
+
+          <!-- 以经纬度为基点，按朝向角 + 夹角 + 辐射距离绘制扇区 -->
+          <div class="field sector-form" id="sectorForm">
+            <label>辐射扇区 <span class="tag-new">NEW</span></label>
+            <div class="row">
+              <input type="number" id="sectorLon" placeholder="经度" step="0.000001"
+                autocomplete="off" spellcheck="false" />
+              <input type="number" id="sectorLat" placeholder="纬度" step="0.000001"
+                autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="row">
+              <input type="number" id="sectorAzimuth" placeholder="朝向角 °" step="1"
+                min="0" max="360" title="正北为 0°，顺时针增大" />
+              <input type="number" id="sectorAngle" placeholder="夹角 °" step="1"
+                min="0" max="360" title="两条边界射线之间的张角" />
+            </div>
+            <div class="row">
+              <input type="number" id="sectorRadius" placeholder="辐射距离 (m)"
+                step="1" min="1" title="外弧半径，单位米" />
+            </div>
+            <div class="row">
+              <button class="btn primary" id="btnSectorApply" title="按输入参数绘制扇区">绘制</button>
+              <button class="btn fixed" id="btnSectorClear" title="清除扇区">清除</button>
+            </div>
+            <div class="hint" id="sectorHint">基点默认取地图中心，可手动修改</div>
+          </div>
+
         </div>
       </section>
 

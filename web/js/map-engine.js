@@ -48,6 +48,8 @@
     this.showLine = true;
     this.showPoints = true;
     this.followLatest = true;
+    // 辐射扇区叠加层：纯展示，不参与轨迹统计和断线判断
+    this.sectors = [];
     // 轨迹断线阈值：时间/距离超过阈值就不连线，避免暂停和 GPS 跳点产生长直线
     this.maxGapM = opts.maxGapM || 300;
     this.maxGapSec = opts.maxGapSec || 10;
@@ -283,6 +285,106 @@
   };
 
   /* ================================================================
+     辐射扇区
+     ================================================================ */
+  /**
+   * 把扇区弧线点转换到当前底图 CRS 并缓存世界坐标。
+   * 只在新建扇区或底图 CRS 变化时调用，避免每帧做球面/坐标转换。
+   * @param {Object} sec 扇区对象
+   */
+  MapEngine.prototype._projectSector = function (sec) {
+    var crs = this.source.crs;
+    var ring = [];
+    var i, ll, w;
+
+    for (i = 0; i < sec.ringLL.length; i++) {
+      ll = Coord.convert(sec.ringLL[i][0], sec.ringLL[i][1], 'wgs84', crs);
+      w = Coord.project(ll[0], ll[1]);
+      ring.push([w[0], w[1]]);
+    }
+    sec._ring = ring;
+
+    ll = Coord.convert(sec.lon, sec.lat, 'wgs84', crs);
+    w = Coord.project(ll[0], ll[1]);
+    sec._cx = w[0];
+    sec._cy = w[1];
+
+    ll = Coord.convert(sec.edgeLL[0], sec.edgeLL[1], 'wgs84', crs);
+    w = Coord.project(ll[0], ll[1]);
+    sec._ex = w[0];
+    sec._ey = w[1];
+  };
+
+  /** 重算全部扇区（底图 CRS 变化时调用）。 */
+  MapEngine.prototype._reprojectSectors = function () {
+    for (var i = 0; i < this.sectors.length; i++) {
+      this._projectSector(this.sectors[i]);
+    }
+  };
+
+  /**
+   * 创建一个扇区对象。
+   *
+   * 几何定义：以 (lon, lat) 为基点，朝向 azimuth 为中心线，
+   * 夹角 angle 在中心线两侧各平分一半，外弧半径为 radiusM 米。
+   *
+   * @param {Object} spec {lon, lat, azimuth, angle, radiusM}
+   * @returns {Object|null} 参数非法时返回 null
+   */
+  MapEngine.prototype._buildSector = function (spec) {
+    var lon = Number(spec.lon);
+    var lat = Number(spec.lat);
+    var az = Number(spec.azimuth);
+    var angle = Number(spec.angle);
+    var radius = Number(spec.radiusM);
+
+    if (!isFinite(lon) || !isFinite(lat) || !isFinite(az) ||
+        !isFinite(angle) || !isFinite(radius)) return null;
+    if (lat < -90 || lat > 90 || radius <= 0 || angle <= 0) return null;
+
+    az = ((az % 360) + 360) % 360;
+    angle = Math.min(360, angle);
+
+    var start = az - angle / 2;
+    // 每 2° 取一个弧点，360° 最多 180 段，绘制开销可控
+    var steps = Math.max(2, Math.ceil(angle / 2));
+    var ringLL = [[lon, lat]];
+    for (var i = 0; i <= steps; i++) {
+      ringLL.push(Coord.destination(lon, lat, start + angle * i / steps, radius));
+    }
+
+    var sec = {
+      lon: lon,
+      lat: lat,
+      azimuth: az,
+      angle: angle,
+      radiusM: radius,
+      ringLL: ringLL,
+      edgeLL: Coord.destination(lon, lat, az, radius)
+    };
+    this._projectSector(sec);
+    return sec;
+  };
+
+  /**
+   * 设置唯一扇区；传 null 等价于清除。
+   * @param {Object|null} spec
+   * @returns {Object|null} 实际生效的扇区
+   */
+  MapEngine.prototype.setSector = function (spec) {
+    var sec = spec ? this._buildSector(spec) : null;
+    this.sectors = sec ? [sec] : [];
+    this._dirty = true;
+    return sec;
+  };
+
+  /** 清除全部扇区。 */
+  MapEngine.prototype.clearSectors = function () {
+    this.sectors = [];
+    this._dirty = true;
+  };
+
+  /* ================================================================
      底图源
      ================================================================ */
   /**
@@ -309,6 +411,7 @@
       this.cx = w[0];
       this.cy = w[1];
       this._reprojectAll();
+      this._reprojectSectors();
     }
 
     this._dirty = true;
@@ -601,6 +704,121 @@
     }
     return false;
   };
+
+  /**
+   * 绘制辐射扇区叠加层。
+   *
+   * 画在轨迹之下：扇区是背景参考，不能盖住红绿轨迹点。
+   * 几何点已在 _projectSector 中缓存为世界坐标，这里只做视口变换。
+   */
+  MapEngine.prototype._drawSectors = function () {
+    if (!this.sectors.length) return;
+
+    var ctx = this.ctx;
+    var s = this._scale();
+    var ox = this.width / 2 - this.cx * s;
+    var oy = this.height / 2 - this.cy * s;
+    var pad = 120;
+    var i, k, x, y;
+
+    for (k = 0; k < this.sectors.length; k++) {
+      var sec = this.sectors[k];
+      var ring = sec._ring;
+      if (!ring || ring.length < 3) continue;
+
+      // 视口裁剪：扇形完全在屏幕外时不做任何绘制
+      var minX = Infinity, maxX = -Infinity;
+      var minY = Infinity, maxY = -Infinity;
+      for (i = 0; i < ring.length; i++) {
+        x = ring[i][0] * s + ox;
+        y = ring[i][1] * s + oy;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      if (maxX < -pad || minX > this.width + pad ||
+          maxY < -pad || minY > this.height + pad) continue;
+
+      ctx.save();
+
+      // 饼形：基点 + 外弧，一次闭合路径填充和描边
+      ctx.beginPath();
+      for (i = 0; i < ring.length; i++) {
+        x = ring[i][0] * s + ox;
+        y = ring[i][1] * s + oy;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(37,99,235,.16)';
+      ctx.fill();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(37,99,235,.92)';
+      ctx.stroke();
+
+      // 中心线：虚线 + 箭头，明确“朝向”对应的方向
+      var cx = sec._cx * s + ox;
+      var cy = sec._cy * s + oy;
+      var ex = sec._ex * s + ox;
+      var ey = sec._ey * s + oy;
+      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = 'rgba(29,78,216,.9)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      var a = Math.atan2(ey - cy, ex - cx);
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - 9 * Math.cos(a - 0.42), ey - 9 * Math.sin(a - 0.42));
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - 9 * Math.cos(a + 0.42), ey - 9 * Math.sin(a + 0.42));
+      ctx.stroke();
+
+      // 基点标记
+      ctx.beginPath();
+      ctx.arc(cx, cy, 5, 0, 6.283185307179586);
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+
+      // 参数标注：靠近基点，自动避让画布边缘
+      var label = '朝向 ' + fmtSectorNum(sec.azimuth) + '\u00B0' +
+        ' · 夹角 ' + fmtSectorNum(sec.angle) + '\u00B0' +
+        ' · ' + fmtSectorDist(sec.radiusM);
+      ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      var tw = ctx.measureText(label).width;
+      var lx = cx + 10;
+      if (lx + tw > this.width - 6) lx = Math.max(6, cx - 10 - tw);
+      var ly = cy - 9;
+      if (ly < 14) ly = cy + 20;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255,255,255,.92)';
+      ctx.strokeText(label, lx, ly);
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillText(label, lx, ly);
+
+      ctx.restore();
+    }
+  };
+
+  function fmtSectorNum(v) {
+    return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : v.toFixed(1);
+  }
+
+  function fmtSectorDist(m) {
+    if (m >= 1000) return (m / 1000).toFixed(m >= 10000 ? 0 : 1) + ' km';
+    return Math.round(m) + ' m';
+  }
 
   /** 绘制轨迹连线与采样点。 */
   MapEngine.prototype._drawTrack = function () {
@@ -931,6 +1149,7 @@
       if (this.showGridOverlay) this._drawGrid();
     }
 
+    this._drawSectors();
     this._drawTrack();
     this._emit('render');
   };
