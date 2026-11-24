@@ -82,3 +82,16 @@ CPE 实时路测轨迹追踪系统  v2.7  使用说明（Windows）
   调试    : 运行 launchers\run_desktop_debug.bat，能看到完整报错
   依赖    : python -m pip install pywebview
   说明    : 仍然是原来的界面，只是包在独立窗口里；关闭窗口即停止本次服务。
+
+十一、Linux（Ubuntu / Debian）
+  安装    : sudo apt install ./CPE-Tracker-<版本>-amd64.deb
+  启动    : 应用菜单「CPE 实时路测轨迹追踪」，或终端运行 cpe-tracker
+  界面    : 独立窗口（pywebview + WebKitGTK）；缺少 WebKit 时退回浏览器
+  浏览器  : cpe-tracker --browser 可强制用浏览器打开
+  数据    : ~/.cpe-tracker/（数据库、日志、离线瓦片）
+  版本要求: glibc >= 2.31，即 Ubuntu 20.04+、Debian 11+
+  打不开  :
+    1) 终端运行 cpe-tracker --doctor，查看 glibc、浏览器命令、端口和最近日志
+    2) 查看启动日志 ~/.local/state/cpe-tracker/launcher.log
+    3) 应用菜单里还有「CPE Tracker 诊断」入口
+  说明    : 关闭独立窗口会结束后台服务；用 --browser 时关闭标签不会结束服务。

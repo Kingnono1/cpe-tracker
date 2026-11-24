@@ -30,7 +30,7 @@ def _coerce_number(v: Any) -> float | None:
     """
     if v is None or isinstance(v, bool):
         return None
-    if isinstance(v, int | float):
+    if isinstance(v, (int, float)):
         return float(v)
     m = _NUM_RE.search(str(v))
     return float(m.group()) if m else None

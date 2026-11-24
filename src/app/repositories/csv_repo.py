@@ -35,7 +35,10 @@ class CSVRepository:
         output_dir.mkdir(parents=True, exist_ok=True)
         stamp = session_id or datetime.now().strftime("%Y%m%d-%H%M%S")
         self.path = output_dir / f"cell_data_{device_sn}_{stamp}.csv"
-        self._lock = asyncio.Lock()
+        # Python 3.9 的 asyncio.Lock() 在构造时就要求有事件循环；本类在测试或
+        # 同步初始化路径里可能先于事件循环创建，因此延迟到第一次写入再建锁。
+        self._lock: asyncio.Lock | None = None
+        self._lock_loop: asyncio.AbstractEventLoop | None = None
 
         # 同一 session 可能因断线重连/暂停恢复被多次打开；已有文件时追加，
         # 绝不能再用 "w" 覆盖，否则前面采到的点会丢。
@@ -64,6 +67,10 @@ class CSVRepository:
         if not points:
             return 0
         try:
+            loop = asyncio.get_running_loop()
+            if self._lock is None or self._lock_loop is not loop:
+                self._lock = asyncio.Lock()
+                self._lock_loop = loop
             async with self._lock:
                 await asyncio.to_thread(self._append_sync, points)
             return len(points)

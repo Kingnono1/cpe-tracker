@@ -8,13 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import socket
-import subprocess
-import sys
 import threading
 import time
-import webbrowser
 from collections.abc import AsyncIterator
 
 import uvicorn
@@ -30,6 +26,7 @@ from app.services.broadcaster import Broadcaster
 from app.services.collector import CollectorService, default_map_mode
 from app.services.tile_downloader import TileDownloader
 from app.services.tiles import TileService
+from app.utils.browser import notify_user, open_url
 from app.utils.logging import logger, setup_logging
 
 
@@ -202,59 +199,6 @@ def create_app() -> FastAPI:
 app = create_app()
 
 
-def _launch_browser(url: str) -> bool:
-    """按可靠性递降依次尝试打开系统默认浏览器。
-
-    不直接用 ``webbrowser.open``，因为 Windows 下它的实现会把 ``os.startfile``
-    抛出的 OSError 吞掉、仅返回 False，导致「浏览器没开且日志无任何输出」的静默失败。
-
-    Args:
-        url: 要打开的地址。
-
-    Returns:
-        True 表示某一层成功发起了打开动作；全部失败返回 False。
-    """
-    if sys.platform == "win32":
-        # os.startfile 底层是 ShellExecuteW，在工作线程中若当前线程未初始化 COM
-        # 单元会直接失败；显式 CoInitializeEx 是这里的关键修复。
-        try:
-            import ctypes
-
-            ctypes.windll.ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
-        except Exception as exc:  # noqa: BLE001
-            logger.debug(f"CoInitializeEx 跳过: {exc}")
-
-        try:
-            os.startfile(url)  # noqa: S606
-            logger.info(f"已自动打开浏览器: {url}")
-            return True
-        except OSError as exc:
-            logger.debug(f"os.startfile 失败，降级 cmd start: {exc}")
-
-        # 交给 cmd 的 start：由独立进程执行 ShellExecute，不受本线程 COM 状态影响
-        try:
-            subprocess.Popen(  # noqa: S603
-                ["cmd", "/c", "start", "", url],
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                close_fds=True,
-            )
-            logger.info(f"已自动打开浏览器(start): {url}")
-            return True
-        except Exception as exc:  # noqa: BLE001
-            logger.debug(f"cmd start 失败，降级 webbrowser: {exc}")
-
-    # 跨平台兜底：注意其返回值才是成败标志，异常路径反而不可靠
-    try:
-        if webbrowser.open(url):
-            logger.info(f"已自动打开浏览器(webbrowser): {url}")
-            return True
-        logger.debug("webbrowser.open 返回 False")
-    except Exception as exc:  # noqa: BLE001
-        logger.debug(f"webbrowser.open 异常: {exc}")
-
-    return False
-
-
 def run() -> None:
     """命令行入口：启动 uvicorn 服务，并在端口就绪后自动打开浏览器。
 
@@ -279,8 +223,11 @@ def run() -> None:
             logger.warning(f"等待服务就绪超时，未自动打开浏览器，请手动访问 {url}")
             return
 
-        if not _launch_browser(url):
-            logger.warning(f"自动打开浏览器失败，请手动访问 {url}")
+        if not open_url(url):
+            notify_user(
+                "CPE 实时路测轨迹追踪",
+                f"无法自动打开浏览器。\n\n请手动访问：\n{url}",
+            )
 
     if settings.open_browser:
         threading.Thread(target=_open_when_ready, name="open-browser", daemon=True).start()

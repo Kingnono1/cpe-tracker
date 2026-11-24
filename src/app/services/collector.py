@@ -369,7 +369,7 @@ class CollectorService:
         remain = deadline - time.monotonic()
         if remain <= 0:
             return
-        with contextlib.suppress(TimeoutError):
+        with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._interval_changed.wait(), timeout=remain)
         self._interval_changed.clear()
 
@@ -563,7 +563,7 @@ class CollectorService:
                 timeout = max(0.1, _FLUSH_INTERVAL - (time.monotonic() - last_flush))
                 try:
                     p = await asyncio.wait_for(self._queue.get(), timeout=timeout)
-                except TimeoutError:
+                except asyncio.TimeoutError:
                     p = None
 
                 buf: list[TrackPoint] = []

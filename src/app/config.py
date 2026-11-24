@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import re
-from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -17,6 +16,17 @@ from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.paths import app_root, data_root, env_path, resource_path, runtime_mode
+
+try:  # Python 3.11+
+    from enum import StrEnum
+except ImportError:  # pragma: no cover - Debian 11 的 Python 3.9 构建机
+    from enum import Enum
+
+    class StrEnum(str, Enum):
+        """Python 3.10 兼容的 StrEnum（只需要行为，不需要 3.11 的 auto 语义）。"""
+
+        def __str__(self) -> str:
+            return str(self.value)
 
 
 def _read_version() -> str:

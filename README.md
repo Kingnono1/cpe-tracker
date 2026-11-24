@@ -2,7 +2,7 @@
 
 本地优先的 CPE 路测工具：采集 RSRP/SINR/经纬度，按信号质量绘制红绿轨迹，按会话导出完整 CSV。
 
-发布范围：**Windows**（安装包 / 便携版）+ **Ubuntu、Debian**（`.deb`，浏览器界面）。
+发布范围：**Windows**（安装包 / 便携版）+ **Ubuntu、Debian**（`.deb`，原生窗口 + 浏览器兜底）。
 
 ## 开发模式
 
@@ -50,7 +50,7 @@ build_installer.bat
 输出：
 
 ```text
-..\release\CPE-Tracker-2.7.0-Setup.exe
+..\release\CPE-Tracker-<VERSION>-Setup.exe
 ```
 
 发布产物放在仓库外的 `Prj3_Tracer\release\`，不会混进源码目录。
@@ -64,19 +64,36 @@ python scripts\build.py --no-installer --zip
 便携 zip 内含 `portable.flag`，解压后数据写在 exe 旁边；`dist/` 目录本身是发布版。
 
 ```text
-..\release\CPE-Tracker-2.7.0-Windows-x64-portable.zip
+..\release\CPE-Tracker-<VERSION>-Windows-x64-portable.zip
 ```
 
 ### Linux（Ubuntu / Debian）
 
-在 Linux 或 WSL 中执行：
+在 **Debian 11**（glibc 2.31 / Python 3.9）中执行：
 
 ```bash
 bash packaging/build_deb.sh
 ```
 
 输出 `../release/CPE-Tracker-<VERSION>-amd64.deb`。安装后从应用菜单启动，或命令行运行
-`cpe-tracker`：程序在本地起服务并打开默认浏览器，数据写到 `~/.cpe-tracker`。
+`cpe-tracker`：程序在本地起服务并打开独立窗口（pywebview + WebKitGTK），数据写到
+`~/.cpe-tracker`。缺少 WebKit 或窗口启动失败时自动退回默认浏览器；也可以显式用
+`cpe-tracker --browser` 强制浏览器界面。
+支持 Ubuntu 20.04+ / Debian 11+。
+
+> PyInstaller 会把构建机的 glibc 版本带进产物。在 Ubuntu 22.04（glibc 2.35）或
+> 24.04（2.38）上构建的包，在 Ubuntu 20.04（2.31）上会直接报 `libc6` 依赖不满足。
+> 构建脚本默认拒绝高于 2.31 的构建机；确实只给新系统用时才设置 `ALLOW_NEW_GLIBC=1`。
+
+Linux 启动失败时：
+
+```bash
+cpe-tracker --doctor             # 环境、浏览器命令、端口、最近日志
+cat ~/.local/state/cpe-tracker/launcher.log
+```
+
+应用菜单里也有「CPE Tracker 诊断」入口。窗口/浏览器都没能打开时，程序会用
+zenity/kdialog 弹窗显示手动访问地址。
 
 ## 目录约定
 

@@ -1,6 +1,6 @@
 # Codex 开发与发布指南
 
-当前开发与发布范围：**Windows only**。
+当前开发与发布范围：**Windows**（安装包 / 便携版）+ **Ubuntu、Debian**（`.deb`，原生窗口 + 浏览器兜底）。
 
 ## 1. Codex 会自动读什么
 
