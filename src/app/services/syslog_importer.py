@@ -278,10 +278,12 @@ class SyslogImporter:
                 if not m.isfile():
                     continue
                 # 只解日志和说明，跳过 Linux 二进制
-                if (
-                    not m.name.startswith("logs/")
-                    and "/logs/" not in m.name
-                    and not m.name.endswith("README.md")
+                low = m.name.lower()
+                if not (
+                    low.endswith((".log", ".txt", ".prev"))
+                    or m.name.startswith("logs/")
+                    or "/logs/" in m.name
+                    or low.endswith("readme.md")
                 ):
                     continue
                 target = (dest / m.name).resolve()
