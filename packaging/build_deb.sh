@@ -177,6 +177,10 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
+# CPE 的 log 服务器不能选端口时固定发 514/UDP；给主程序文件加低端口绑定能力。
+if command -v setcap >/dev/null 2>&1; then
+    setcap cap_net_bind_service=+ep /opt/cpe-tracker/cpe-tracker 2>/dev/null || true
+fi
 exit 0
 EOF
 chmod 0755 "$DEBROOT/DEBIAN/postinst"
@@ -190,7 +194,7 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: CPE Tracker <noreply@local>
 Installed-Size: $SIZE
-Depends: libc6 (>= $GLIBC_BUILD), libgcc-s1, xdg-utils, gir1.2-gtk-3.0, gir1.2-webkit2-4.0 | gir1.2-webkit2-4.1, libwebkit2gtk-4.0-37 | libwebkit2gtk-4.1-0, libgirepository-1.0-1
+Depends: libc6 (>= $GLIBC_BUILD), libgcc-s1, libcap2-bin, xdg-utils, gir1.2-gtk-3.0, gir1.2-webkit2-4.0 | gir1.2-webkit2-4.1, libwebkit2gtk-4.0-37 | libwebkit2gtk-4.1-0, libgirepository-1.0-1
 Recommends: zenity | kdialog, libnotify-bin, x11-utils
 Description: CPE real-time drive-test tracker and syslog console
  Local web app for CPE drive-test tracking and syslog diagnosis:

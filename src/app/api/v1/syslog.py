@@ -32,7 +32,7 @@ class LiveStartRequest(BaseModel):
     """启动实时监听。"""
 
     bind_ip: str = Field(default="0.0.0.0", description="本机监听 IP")
-    port: int = Field(default=5515, ge=1, le=65535, description="UDP/TCP 端口")
+    port: int = Field(default=514, ge=1, le=65535, description="UDP/TCP 端口")
     name: str = Field(default="", description="批次名称，可空")
 
 
@@ -72,7 +72,7 @@ async def interfaces() -> dict:
     return {
         "ok": True,
         "addresses": ["0.0.0.0"] + sorted(addresses),
-        "default_port": 5515,
+        "default_port": 514,
     }
 
 

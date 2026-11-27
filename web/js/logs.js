@@ -81,7 +81,7 @@
     scrollLock: 0,
     renderReq: false,
     live: {
-      running: false, batchId: null, bindIp: '0.0.0.0', port: 5515,
+      running: false, batchId: null, bindIp: '0.0.0.0', port: 514,
       status: null, addresses: [], pollTimer: null, refreshTimer: null,
       atSeq: 0, eventIds: {}
     },
@@ -377,27 +377,27 @@
   function loadLiveInterfaces() {
     return api('/interfaces').then(function (d) {
       state.live.addresses = (d && d.addresses) || ['0.0.0.0'];
-      var sel = $('logLiveBind');
+      var list = $('logLiveBindList');
       var html = '';
       for (var i = 0; i < state.live.addresses.length; i++) {
         var addr = state.live.addresses[i];
         html += '<option value="' + esc(addr) + '">' +
           (addr === '0.0.0.0' ? '0.0.0.0（全部网卡）' : esc(addr)) + '</option>';
       }
-      sel.innerHTML = html;
+      list.innerHTML = html;
       var saved = '';
       var savedPort = '';
       try {
         saved = localStorage.getItem('cpe_live_bind') || '';
-        savedPort = localStorage.getItem('cpe_live_port') || '';
+        savedPort = localStorage.getItem('cpe_live_port_v2') || '';
       } catch (e) {}
       var bind = saved || state.live.bindIp || '0.0.0.0';
-      if (state.live.addresses.indexOf(bind) === -1) bind = '0.0.0.0';
-      sel.value = bind;
+      $('logLiveBind').value = bind;
       state.live.bindIp = bind;
       if (savedPort) $('logLivePort').value = savedPort;
     }).catch(function () {
-      $('logLiveBind').innerHTML = '<option value="0.0.0.0">0.0.0.0（全部网卡）</option>';
+      $('logLiveBindList').innerHTML =
+        '<option value="0.0.0.0">0.0.0.0（全部网卡）</option>';
     });
   }
 
@@ -487,14 +487,19 @@
   function startLive() {
     if (state.live.running) return;
     var bindIp = $('logLiveBind').value || '0.0.0.0';
-    var port = parseInt($('logLivePort').value, 10) || 5515;
+    bindIp = String(bindIp).trim() || '0.0.0.0';
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(bindIp)) {
+      toast('监听 IP 格式不正确，请填本机 IPv4 地址', 'err');
+      return;
+    }
+    var port = parseInt($('logLivePort').value, 10) || 514;
     if (port < 1 || port > 65535) {
       toast('端口必须在 1-65535 之间', 'err');
       return;
     }
     try {
       localStorage.setItem('cpe_live_bind', bindIp);
-      localStorage.setItem('cpe_live_port', String(port));
+      localStorage.setItem('cpe_live_port_v2', String(port));
     } catch (e) {}
     $('btnLiveStart').disabled = true;
     $('btnLiveStop').disabled = true;
@@ -1646,9 +1651,9 @@
       renderLiveStatus(state.live.status || { running: false, bind_ip: this.value });
     });
     $('logLivePort').addEventListener('change', function () {
-      var p = parseInt(this.value, 10) || 5515;
+      var p = parseInt(this.value, 10) || 514;
       state.live.port = p;
-      try { localStorage.setItem('cpe_live_port', String(p)); } catch (e) {}
+      try { localStorage.setItem('cpe_live_port_v2', String(p)); } catch (e) {}
       renderLiveStatus(state.live.status || { running: false, port: p });
     });
     window.addEventListener('cpe:syslog', onSyslogEvent);
