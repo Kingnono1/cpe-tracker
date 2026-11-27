@@ -72,6 +72,8 @@
   var heartbeatTimer = null;
   var sectorUserTouched = false;
   var sectorLiveTimer = null;
+  var logsAssetsLoading = false;
+  var logsAssetsLoaded = false;
 
   /* ================================================================
      工具函数
@@ -1084,6 +1086,14 @@
   }
 
   function bindUI() {
+    // 顶栏工作区切换：路测 / 日志诊断。日志资源首次进入时才加载。
+    var wsBtns = $('workspaceSwitch').querySelectorAll('button');
+    for (var wi = 0; wi < wsBtns.length; wi++) {
+      wsBtns[wi].addEventListener('click', function () {
+        switchWorkspace(this.dataset.ws);
+      });
+    }
+
     // 面板折叠
     var heads = document.querySelectorAll('.panel-head[data-toggle]');
     for (var i = 0; i < heads.length; i++) {
@@ -1292,6 +1302,64 @@
     });
   }
 
+  function loadLogsWorkspace() {
+    if (window.LogWorkspace) {
+      window.LogWorkspace.init();
+      return;
+    }
+    if (logsAssetsLoading) return;
+    logsAssetsLoading = true;
+    try { var el = $('logImportStatus'); if (el) el.textContent = '正在加载日志工作区…'; } catch (e) {}
+
+    if (!document.querySelector('link[data-logs-css]')) {
+      var link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '/static/css/logs.css?v=20261127a';
+      link.setAttribute('data-logs-css', '1');
+      document.head.appendChild(link);
+    }
+    if (logsAssetsLoaded || document.querySelector('script[data-logs-js]')) return;
+    var script = document.createElement('script');
+    script.src = '/static/js/logs.js?v=20261127a';
+    script.setAttribute('data-logs-js', '1');
+    script.onload = function () {
+      logsAssetsLoaded = true;
+      logsAssetsLoading = false;
+      if (window.LogWorkspace) window.LogWorkspace.init();
+    };
+    script.onerror = function () {
+      logsAssetsLoading = false;
+      script.remove();
+      var el = $('logImportStatus');
+      if (el) {
+        el.textContent = '日志工作区加载失败，请刷新页面';
+        el.className = 'log-import err';
+      }
+    };
+    document.head.appendChild(script);
+  }
+
+  function switchWorkspace(name) {
+    var isLogs = name === 'logs';
+    document.body.classList.toggle('ws-logs', isLogs);
+    var ws = $('logWorkspace');
+    if (ws) ws.hidden = !isLogs;
+    var btns = $('workspaceSwitch').querySelectorAll('button');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('active', btns[i].dataset.ws === (isLogs ? 'logs' : 'map'));
+    }
+    try { localStorage.setItem('cpe_workspace', isLogs ? 'logs' : 'map'); } catch (e) {}
+    if (isLogs) {
+      loadLogsWorkspace();
+      setTimeout(function () {
+        window.dispatchEvent(new Event('resize'));
+        if (window.LogWorkspace && window.LogWorkspace.refresh) window.LogWorkspace.refresh();
+      }, 60);
+    } else if (engine) {
+      setTimeout(function () { engine.resize(); }, 30);
+    }
+  }
+
   function findSource(id) {
     var srcs = state.sources;
     for (var i = 0; i < srcs.length; i++) if (srcs[i].id === id) return srcs[i];
@@ -1463,6 +1531,11 @@
     engine.showGridOverlay = true; // 瓦片底图之上叠一层淡网格，离线也读得出坐标
     bindEngine();
     bindUI();
+    document.addEventListener('keydown', function (e) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (e.key === '1') { e.preventDefault(); switchWorkspace('map'); }
+      if (e.key === '2') { e.preventDefault(); switchWorkspace('logs'); }
+    });
     updateScaleBar();
     updatePauseBtn();
     updateFollowBtn(true);
@@ -1484,6 +1557,11 @@
     loadSession().then(backfillHistory).catch(function () { backfillHistory(); });
     loadCpeConfig();
     connect();
+
+    var initial = '';
+    try { initial = localStorage.getItem('cpe_workspace') || ''; } catch (e) {}
+    if (location.hash === '#logs') initial = 'logs';
+    if (initial === 'logs') switchWorkspace('logs');
   }
 
   if (document.readyState === 'loading') {

@@ -116,6 +116,42 @@ html, body {
 
 .header-spacer { flex: 1; }
 
+/* ---------------------------------------------------------- 工作区切换 */
+.workspace-switch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface-2);
+}
+
+.workspace-switch button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: .15s;
+}
+
+.workspace-switch button:hover { color: var(--text-1); background: var(--bg-hover); }
+.workspace-switch button.active {
+  color: var(--primary);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+body.ws-logs .stage { display: none; }
+body.ws-logs #btnPause,
+body.ws-logs #btnPanel { display: none; }
+
 /* -------------------------------------------------------------- 状态徽标 */
 .badges { display: flex; gap: 7px; align-items: center; }
 

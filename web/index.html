@@ -4,10 +4,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>CPE 实时路测轨迹追踪系统 v2.8</title>
+  <title>CPE 实时路测轨迹追踪系统 v2.9</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261124a" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261127a" />
 </head>
 
 <body>
@@ -17,7 +17,12 @@
     <div class="brand">
       <div class="logo">📡</div>
       <span class="title">CPE 实时路测轨迹追踪</span>
-      <span class="ver">v2.8</span>
+      <span class="ver">v2.9</span>
+    </div>
+
+    <div class="workspace-switch" id="workspaceSwitch" role="tablist" aria-label="工作区">
+      <button data-ws="map" class="active" title="路测地图（Ctrl+1）">路测</button>
+      <button data-ws="logs" title="日志诊断（Ctrl+2）">日志诊断</button>
     </div>
 
     <div class="header-spacer"></div>
@@ -289,9 +294,172 @@
     <div class="toasts" id="toasts"></div>
   </div>
 
-  <script src="/static/js/coord.js?v=20261124a"></script>
-  <script src="/static/js/map-engine.js?v=20261124a"></script>
-  <script src="/static/js/app.js?v=20261124a"></script>
+  <!-- ============================== 日志诊断工作区 ============================== -->
+  <section class="log-workspace" id="logWorkspace" hidden>
+    <header class="log-top">
+      <div class="log-top-left">
+        <span class="log-title">日志诊断</span>
+        <select id="logBatch" title="选择已导入的日志包"></select>
+        <button class="btn primary" id="btnLogImport">📂 导入日志包</button>
+        <input type="file" id="logFile" accept=".gz,.tgz,.tar,.log,.txt" hidden />
+        <button class="btn icon" id="btnLogRefresh" title="重新加载当前批次">↻</button>
+        <button class="btn icon danger" id="btnLogDelete" title="删除当前批次">🗑</button>
+      </div>
+      <div class="log-top-right">
+        <span class="log-import" id="logImportStatus">离线模式 · 尚未导入</span>
+        <div class="log-progress" id="logProgressWrap" hidden>
+          <div id="logProgress"></div>
+        </div>
+      </div>
+    </header>
+
+    <div class="log-grid">
+      <aside class="log-side">
+        <div class="log-side-block">
+          <div class="log-side-title">预设</div>
+          <div class="log-presets" id="logPresets">
+            <button data-preset="all" class="active">全部</button>
+            <button data-preset="issue">异常</button>
+            <button data-preset="net">注网</button>
+            <button data-preset="signal">信号</button>
+            <button data-preset="dial">拨号</button>
+            <button data-preset="temp">温度</button>
+          </div>
+        </div>
+
+        <div class="log-side-block">
+          <div class="log-side-title">级别</div>
+          <div class="log-levels" id="logLevels"></div>
+        </div>
+
+        <div class="log-side-block">
+          <div class="log-side-title">主机</div>
+          <select id="logHost"><option value="">全部</option></select>
+        </div>
+
+        <div class="log-side-block">
+          <div class="log-side-title">进程</div>
+          <select id="logProc"><option value="">全部</option></select>
+        </div>
+
+        <div class="log-side-block">
+          <div class="log-side-title">搜索</div>
+          <input id="logSearch" placeholder="如 cereg / monsc / failed" autocomplete="off" spellcheck="false" />
+          <div class="log-side-title log-side-title-gap">高亮关键字</div>
+          <input id="logHighlight" placeholder="逗号分隔，如 error,fail,timeout" autocomplete="off" spellcheck="false" />
+        </div>
+
+        <div class="log-side-block">
+          <div class="log-side-title">时间范围</div>
+          <input type="datetime-local" id="logFrom" title="开始时间" />
+          <input type="datetime-local" id="logTo" title="结束时间" />
+          <div class="log-mini-row">
+            <button class="btn" id="btnLogTimeApply">应用</button>
+            <button class="btn fixed" id="btnLogTimeReset">重置</button>
+          </div>
+        </div>
+
+        <div class="log-side-block log-bookmark-block">
+          <div class="log-side-title">收藏 <span class="log-count" id="logBookmarkCount">0</span></div>
+          <div class="log-bookmark-list" id="logBookmarks"></div>
+        </div>
+
+        <div class="log-side-foot">离线日志诊断 · 实时接收后续接入</div>
+      </aside>
+
+      <main class="log-main">
+        <div class="log-toolbar">
+          <span class="log-count" id="logCount">0 条</span>
+          <span class="log-toolbar-hint" id="logHint">导入 syslog.tar.gz 开始</span>
+          <div class="log-toolbar-actions">
+            <button class="btn small" id="btnLogFollow" title="回放时自动滚动到当前时间">跟随回放</button>
+            <button class="btn small" id="btnLogClearFilters" hidden>清除筛选</button>
+          </div>
+        </div>
+        <div class="log-list" id="logList">
+          <div class="log-rows" id="logRows"></div>
+          <div class="log-empty" id="logEmpty">
+            <div class="log-empty-icon">🗂️</div>
+            <div class="log-empty-title" id="logEmptyTitle">还没有日志</div>
+            <div class="log-empty-text" id="logEmptyText">导入 <b>syslog.tar.gz</b> 或单个日志文件，开始诊断</div>
+            <button class="btn primary" id="btnLogEmptyImport">导入日志包</button>
+          </div>
+        </div>
+      </main>
+
+      <aside class="log-inspector">
+        <div class="log-tabs" id="logTabs">
+          <button data-tab="at" class="active">AT / 指标</button>
+          <button data-tab="detail">日志详情</button>
+        </div>
+        <div class="log-inspector-body">
+          <div class="log-at-pane" id="logAtPane">
+            <div class="log-at-search"><input id="logAtSearch" placeholder="过滤 AT 命令" autocomplete="off" spellcheck="false" /></div>
+            <div class="log-at-cards" id="logAtCards"></div>
+            <div class="log-at-list" id="logAtList"></div>
+          </div>
+          <div class="log-detail-pane" id="logDetailPane" hidden>
+            <div class="log-detail-empty" id="logDetailEmpty">点击左侧日志查看完整内容</div>
+            <div class="log-detail" id="logDetail" hidden>
+              <div class="log-detail-meta" id="logDetailMeta"></div>
+              <pre class="log-detail-pre" id="logDetailPre"></pre>
+              <div class="log-detail-actions">
+                <button class="btn" id="btnDetailBookmark">☆ 收藏</button>
+                <button class="btn" id="btnDetailCopy">复制</button>
+                <button class="btn" id="btnDetailReplay">定位回放</button>
+              </div>
+              <div class="log-note-wrap" id="logNoteWrap" hidden>
+                <label>收藏备注</label>
+                <textarea id="logNote" rows="2" placeholder="为什么关注这条日志"></textarea>
+                <button class="btn" id="btnNoteSave">保存备注</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="log-bottom">
+      <div class="log-chart-head">
+        <div class="log-chart-tabs" id="logChartTabs">
+          <button data-chart="rsrp" class="active">功率</button>
+          <button data-chart="sinr">信号质量</button>
+          <button data-chart="rate">速率</button>
+          <button data-chart="temp">温度</button>
+        </div>
+        <div class="log-chart-legend" id="logChartLegend"></div>
+        <div class="log-chart-range" id="logChartRange">
+          <button data-range="0" class="active">全部</button>
+          <button data-range="3600">1h</button>
+          <button data-range="600">10m</button>
+        </div>
+      </div>
+      <div class="log-chart-wrap" id="logChartWrap">
+        <canvas id="logChart"></canvas>
+        <div class="log-chart-tip" id="logChartTip" hidden></div>
+        <div class="log-chart-empty" id="logChartEmpty">没有可绘制的指标</div>
+      </div>
+      <div class="log-replay">
+        <button class="btn icon" id="btnReplayPlay" title="播放/暂停">▶</button>
+        <select id="selReplaySpeed" title="回放速度">
+          <option value="1">1×</option>
+          <option value="10">10×</option>
+          <option value="60" selected>60×</option>
+          <option value="300">300×</option>
+        </select>
+        <span class="log-replay-time" id="logReplayTime">—</span>
+        <input type="range" id="logReplayRange" min="0" max="1000" value="1000" />
+        <span class="log-replay-range" id="logReplayRangeLabel">—</span>
+        <button class="btn small" id="btnReplayExit" title="回到最新">最新</button>
+      </div>
+    </footer>
+
+    <div class="log-drop" id="logDrop" hidden><div>松开导入日志包</div></div>
+  </section>
+
+  <script src="/static/js/coord.js?v=20261127a"></script>
+  <script src="/static/js/map-engine.js?v=20261127a"></script>
+  <script src="/static/js/app.js?v=20261127a"></script>
 </body>
 
 </html>
