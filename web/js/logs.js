@@ -80,6 +80,11 @@
     chartGeom: null,
     scrollLock: 0,
     renderReq: false,
+    live: {
+      running: false, batchId: null, bindIp: '0.0.0.0', port: 5515,
+      status: null, addresses: [], pollTimer: null, refreshTimer: null,
+      atSeq: 0, eventIds: {}
+    },
     replay: {
       active: false, playing: false, cursor: 0,
       start: 0, end: 0, speed: 60, follow: true, timer: null
@@ -177,13 +182,22 @@
         return;
       }
       var id = selectId;
+      if (id == null && state.live.running && state.live.batchId) {
+        id = state.live.batchId;
+      }
       if (id == null) {
         for (var i = 0; i < state.batches.length; i++) {
-          if (state.batches[i].status === 'done') { id = state.batches[i].id; break; }
+          if (state.batches[i].status === 'done' || state.batches[i].status === 'live') {
+            id = state.batches[i].id;
+            break;
+          }
         }
       }
       if (id == null) id = state.batches[0].id;
-      if (id != null) loadBatch(id);
+      if (id != null) {
+        $('logBatch').value = String(id);
+        loadBatch(id);
+      }
     }).catch(function (e) {
       setImportStatus('读取批次失败: ' + e.message, 'err');
     });
@@ -200,9 +214,11 @@
     var html = '';
     for (var i = 0; i < state.batches.length; i++) {
       var b = state.batches[i];
-      var tag = b.status === 'done'
-        ? ((b.unique_count || 0).toLocaleString() + ' 条')
-        : (b.status === 'error' ? '失败' : ('导入 ' + (b.progress || 0) + '%'));
+      var tag;
+      if (b.status === 'live') tag = '实时 · ' + (b.unique_count || 0).toLocaleString() + ' 条';
+      else if (b.status === 'done') tag = (b.unique_count || 0).toLocaleString() + ' 条';
+      else if (b.status === 'error') tag = '失败';
+      else tag = '导入 ' + (b.progress || 0) + '%';
       html += '<option value="' + b.id + '">' + esc(b.name) + ' · ' + tag + '</option>';
     }
     sel.innerHTML = html;
@@ -220,6 +236,7 @@
     state.at = [];
     state.bookmarks = [];
     state.bookmarkByEvent = {};
+    state.live.eventIds = {};
     state.selectedId = null;
     state.selectedAt = null;
     state.replay.active = false;
@@ -254,7 +271,7 @@
     for (var i = 0; i < state.batches.length; i++) {
       if (Number(state.batches[i].id) === id) { summary = state.batches[i]; break; }
     }
-    if (summary && summary.status !== 'done') {
+    if (summary && summary.status !== 'done' && summary.status !== 'live') {
       if (summary.status === 'error') {
         setImportStatus('导入失败: ' + (summary.message || '未知错误'), 'err');
       } else {
@@ -276,6 +293,10 @@
       state.at = data.at || [];
       state.bookmarks = data.bookmarks || [];
       state.bookmarkByEvent = {};
+      state.live.eventIds = {};
+      for (var ei = 0; ei < state.events.length; ei++) {
+        state.live.eventIds[state.events[ei].id] = 1;
+      }
       for (var i = 0; i < state.bookmarks.length; i++) {
         state.bookmarkByEvent[state.bookmarks[i].event_id] = state.bookmarks[i];
       }
@@ -302,6 +323,12 @@
 
       var first = parseTs(state.batch.first_ts) || (state.events.length ? parseTs(state.events[0].ts) : 0);
       var last = parseTs(state.batch.last_ts) || (state.events.length ? parseTs(state.events[state.events.length - 1].ts) : 0);
+      if (state.batch.status === 'live') {
+        state.live.batchId = state.batch.id;
+        if (!first || !last) {
+          first = last = Date.now();
+        }
+      }
       state.replay.start = first;
       state.replay.end = last;
       state.replay.cursor = last;
@@ -315,7 +342,8 @@
       updateReplay();
       drawChart();
       setImportStatus(
-        (state.batch.status === 'done' ? '已加载' : '导入中') + ' · ' +
+        (state.batch.status === 'live' ? '实时监听中' :
+          (state.batch.status === 'done' ? '已加载' : '导入中')) + ' · ' +
         (state.batch.name || '') + ' · ' + (state.events.length).toLocaleString() + ' 条' +
         (state.truncated ? '（已截断）' : ''),
         'ok'
@@ -341,6 +369,280 @@
     $('btnLogDelete').disabled = on;
     $('logBatch').disabled = on || !state.batches.length;
     $('btnLogEmptyImport').disabled = on;
+  }
+
+  /* ================================================================
+     实时接收
+     ================================================================ */
+  function loadLiveInterfaces() {
+    return api('/interfaces').then(function (d) {
+      state.live.addresses = (d && d.addresses) || ['0.0.0.0'];
+      var sel = $('logLiveBind');
+      var html = '';
+      for (var i = 0; i < state.live.addresses.length; i++) {
+        var addr = state.live.addresses[i];
+        html += '<option value="' + esc(addr) + '">' +
+          (addr === '0.0.0.0' ? '0.0.0.0（全部网卡）' : esc(addr)) + '</option>';
+      }
+      sel.innerHTML = html;
+      var saved = '';
+      var savedPort = '';
+      try {
+        saved = localStorage.getItem('cpe_live_bind') || '';
+        savedPort = localStorage.getItem('cpe_live_port') || '';
+      } catch (e) {}
+      var bind = saved || state.live.bindIp || '0.0.0.0';
+      if (state.live.addresses.indexOf(bind) === -1) bind = '0.0.0.0';
+      sel.value = bind;
+      state.live.bindIp = bind;
+      if (savedPort) $('logLivePort').value = savedPort;
+    }).catch(function () {
+      $('logLiveBind').innerHTML = '<option value="0.0.0.0">0.0.0.0（全部网卡）</option>';
+    });
+  }
+
+  function loadLiveStatus() {
+    return api('/live/status').then(function (d) {
+      applyLiveStatus(d || {});
+    }).catch(function () {
+      renderLiveStatus({ running: false, error: '' });
+    });
+  }
+
+  function liveDisplayIp(st) {
+    var ip = (st && st.bind_ip) || state.live.bindIp || '';
+    if (ip && ip !== '0.0.0.0') return ip;
+    for (var i = 0; i < state.live.addresses.length; i++) {
+      var a = state.live.addresses[i];
+      if (a && a !== '0.0.0.0' && a !== '127.0.0.1') return a;
+    }
+    return '本机 IP';
+  }
+
+  function renderLiveStatus(st) {
+    st = st || {};
+    var running = !!st.running;
+    state.live.running = running;
+    if (st.batch_id) state.live.batchId = st.batch_id;
+    if (st.bind_ip) state.live.bindIp = st.bind_ip;
+    if (st.port) state.live.port = st.port;
+
+    $('logLiveDot').className = 'log-live-dot' +
+      (running ? ' on' : (st.error ? ' err' : ''));
+    $('btnLiveStart').disabled = running;
+    $('btnLiveStop').disabled = !running;
+    $('logLiveBind').disabled = running;
+    $('logLivePort').disabled = running;
+    $('logLiveStatus').className = 'log-live-status' +
+      (running ? ' on' : (st.error ? ' err' : ''));
+    if (running) {
+      $('logLiveStatus').textContent =
+        '监听中 · 收包 ' + (st.packets || 0) + ' · 日志 ' + (st.events || 0);
+    } else if (st.error) {
+      $('logLiveStatus').textContent = '失败：' + st.error;
+    } else {
+      $('logLiveStatus').textContent = '未启动';
+    }
+    var display = st;
+    if (!running) {
+      var bindVal = $('logLiveBind').value;
+      var portVal = parseInt($('logLivePort').value, 10) || state.live.port;
+      if (bindVal) display = { bind_ip: bindVal, port: portVal };
+    }
+    $('logLiveHint').textContent =
+      '在 CPE 远程日志服务器填 ' + liveDisplayIp(display) + ':' +
+      (display.port || state.live.port) + '（UDP/TCP）';
+  }
+
+  function applyLiveStatus(st) {
+    var wasRunning = state.live.running;
+    state.live.status = st || {};
+    renderLiveStatus(st);
+    if (state.live.running) {
+      startLivePoll();
+    } else {
+      stopLivePoll();
+      if (wasRunning && state.batch && state.batch.status === 'live') {
+        loadBatches(state.batch.id);
+      }
+    }
+  }
+
+  function startLivePoll() {
+    if (state.live.pollTimer) return;
+    state.live.pollTimer = setInterval(function () {
+      api('/live/status').then(function (d) {
+        applyLiveStatus(d || {});
+      }).catch(function () {});
+    }, 1000);
+  }
+
+  function stopLivePoll() {
+    if (state.live.pollTimer) {
+      clearInterval(state.live.pollTimer);
+      state.live.pollTimer = null;
+    }
+  }
+
+  function startLive() {
+    if (state.live.running) return;
+    var bindIp = $('logLiveBind').value || '0.0.0.0';
+    var port = parseInt($('logLivePort').value, 10) || 5515;
+    if (port < 1 || port > 65535) {
+      toast('端口必须在 1-65535 之间', 'err');
+      return;
+    }
+    try {
+      localStorage.setItem('cpe_live_bind', bindIp);
+      localStorage.setItem('cpe_live_port', String(port));
+    } catch (e) {}
+    $('btnLiveStart').disabled = true;
+    $('btnLiveStop').disabled = true;
+    $('logLiveStatus').textContent = '正在启动监听…';
+    api('/live/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bind_ip: bindIp, port: port })
+    }).then(function (d) {
+      state.live.batchId = d.batch_id;
+      applyLiveStatus(d.status || { running: true, batch_id: d.batch_id });
+      loadBatches(d.batch_id);
+      toast('实时监听已启动', 'ok');
+    }).catch(function (e) {
+      renderLiveStatus({ running: false, error: e.message });
+      toast('启动监听失败: ' + e.message, 'err');
+    });
+  }
+
+  function stopLive() {
+    if (!state.live.running) return;
+    $('btnLiveStop').disabled = true;
+    $('logLiveStatus').textContent = '正在停止…';
+    api('/live/stop', { method: 'POST' }).then(function (d) {
+      applyLiveStatus(d.status || { running: false });
+      toast('实时监听已停止', 'ok');
+    }).catch(function (e) {
+      toast('停止监听失败: ' + e.message, 'err');
+      $('btnLiveStop').disabled = false;
+    });
+  }
+
+  function appendMetricPoint(m) {
+    if (!m || m.ts == null || !m.kind) return;
+    var host = m.host || '';
+    if (!state.metrics[host]) state.metrics[host] = {};
+    var item = state.metrics[host][m.kind];
+    if (!item) item = state.metrics[host][m.kind] = { unit: m.unit || '', pts: [] };
+    item.pts.push({ t: parseTs(m.ts), v: Number(m.value) });
+    if (item.pts.length > 5000) item.pts.splice(0, item.pts.length - 5000);
+  }
+
+  function bumpLiveStats(e) {
+    var stats = state.stats;
+    if (!stats) return;
+    var lv = e.level || '';
+    stats.levels = stats.levels || {};
+    stats.levels[lv] = (stats.levels[lv] || 0) + 1;
+    var host = e.host || '';
+    var proc = e.proc || '';
+    stats.hosts = stats.hosts || [];
+    stats.procs = stats.procs || [];
+    var h = null, p = null, i;
+    for (i = 0; i < stats.hosts.length; i++) {
+      if (stats.hosts[i].name === host) { h = stats.hosts[i]; break; }
+    }
+    if (h) h.count++;
+    else stats.hosts.push({ name: host, count: 1 });
+    for (i = 0; i < stats.procs.length; i++) {
+      if (stats.procs[i].name === proc) { p = stats.procs[i]; break; }
+    }
+    if (p) p.count++;
+    else stats.procs.push({ name: proc, count: 1 });
+    state.live.statsDirty = true;
+  }
+
+  function scheduleLiveRefresh() {
+    if (state.live.refreshTimer) return;
+    state.live.refreshTimer = setTimeout(function () {
+      state.live.refreshTimer = null;
+      var list = $('logList');
+      var wasBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
+      if (state.live.statsDirty) {
+        state.live.statsDirty = false;
+        var hostVal = $('logHost').value;
+        var procVal = $('logProc').value;
+        renderLevelChips();
+        renderHostOptions();
+        renderProcOptions();
+        $('logHost').value = hostVal;
+        $('logProc').value = procVal;
+      }
+      applyFilters(false);
+      renderAt();
+      updateReplay();
+      drawChart();
+      if (state.replay.follow && (!state.replay.active || wasBottom)) {
+        scrollToBottom();
+      }
+    }, 120);
+  }
+
+  function appendLiveData(d) {
+    if (!state.batch || !d || Number(d.batch_id) !== Number(state.batch.id)) return;
+    var events = d.events || [];
+    var added = false;
+    for (var i = 0; i < events.length; i++) {
+      var e = events[i];
+      if (state.live.eventIds[e.id]) continue;
+      state.live.eventIds[e.id] = 1;
+      state.events.push(e);
+      bumpLiveStats(e);
+      added = true;
+    }
+    if (added) {
+      state.events.sort(function (a, b) {
+        return (a.ts || '').localeCompare(b.ts || '') || (a.id - b.id);
+      });
+    }
+    var metrics = d.metrics || [];
+    for (var mi = 0; mi < metrics.length; mi++) appendMetricPoint(metrics[mi]);
+    var ats = d.at || [];
+    for (var ai = 0; ai < ats.length; ai++) {
+      var a = ats[ai];
+      a.id = 'live-' + (++state.live.atSeq);
+      state.at.unshift(a);
+    }
+    if (state.at.length > 5000) state.at.length = 5000;
+
+    var st = d.status || {};
+    if (st.last_ts) {
+      state.batch.last_ts = st.last_ts;
+      var t = parseTs(st.last_ts);
+      if (t && t > state.replay.end) {
+        state.replay.end = t;
+        if (!state.replay.active) state.replay.cursor = t;
+      }
+      if (t && (!state.replay.start || t < state.replay.start)) {
+        state.replay.start = t;
+      }
+    }
+    if (st.events != null) state.batch.unique_count = st.events;
+    if (st.metrics != null) state.batch.metric_count = st.metrics;
+    if (st.at != null) state.batch.at_count = st.at;
+    if (st.packets != null) state.batch.total = st.packets;
+    state.live.status = st;
+    renderLiveStatus(st);
+    scheduleLiveRefresh();
+  }
+
+  function onSyslogEvent(ev) {
+    var msg = ev && ev.detail;
+    if (!msg) return;
+    if (msg.type === 'syslog_status') {
+      applyLiveStatus(msg.data || {});
+      return;
+    }
+    if (msg.type === 'syslog') appendLiveData(msg.data || {});
   }
 
   /* ================================================================
@@ -683,6 +985,7 @@
     var text = total.toLocaleString() + ' 条';
     if (total !== all) text += ' / ' + all.toLocaleString();
     if (state.truncated) text += '（仅前 3 万条）';
+    if (state.batch && state.batch.status === 'live') text += ' · 实时';
     if (state.replay.active) text += ' · 已播放 ' + display.length.toLocaleString();
     $('logCount').textContent = text;
 
@@ -692,7 +995,14 @@
     }
     var hint = (state.batch.name || '') + ' · ' + fmtTime(state.replay.start, true) +
       ' → ' + fmtTime(state.replay.end, true);
-    if (state.batch.status !== 'done') hint += ' · ' + (state.batch.message || '导入中');
+    if (state.batch.status === 'live') {
+      var live = state.live.status || {};
+      hint = '实时 · ' + (live.packets || 0) + ' 包 · ' +
+        (live.events || all) + ' 条 · 最后 ' +
+        (live.last_packet ? fmtTime(parseTs(live.last_packet), true) : '等待报文');
+    } else if (state.batch.status !== 'done') {
+      hint += ' · ' + (state.batch.message || '导入中');
+    }
     $('logHint').textContent = hint;
   }
 
@@ -720,6 +1030,12 @@
     } else if (state.replay.active) {
       title.textContent = '回放还没有到达第一条日志';
       text.textContent = '拖动下方时间轴，或点击播放';
+    } else if (state.batch.status === 'live') {
+      title.textContent = '实时监听中，等待 CPE 日志…';
+      text.textContent = '在设备远程日志服务器填 ' +
+        liveDisplayIp(state.live.status || {}) + ':' +
+        ((state.live.status && state.live.status.port) || state.live.port) +
+        '（UDP/TCP）';
     } else {
       title.textContent = '当前批次没有日志';
       text.textContent = '导入其他日志包，或检查文件格式';
@@ -973,7 +1289,7 @@
   function findAt(id) {
     var rows = state.atFiltered || state.at;
     for (var i = 0; i < rows.length; i++) {
-      if (Number(rows[i].id) === Number(id)) return rows[i];
+      if (String(rows[i].id) === String(id)) return rows[i];
     }
     return null;
   }
@@ -1321,6 +1637,22 @@
     });
     $('btnLogDelete').addEventListener('click', deleteBatch);
 
+    // 实时监听
+    $('btnLiveStart').addEventListener('click', startLive);
+    $('btnLiveStop').addEventListener('click', stopLive);
+    $('logLiveBind').addEventListener('change', function () {
+      state.live.bindIp = this.value;
+      try { localStorage.setItem('cpe_live_bind', this.value); } catch (e) {}
+      renderLiveStatus(state.live.status || { running: false, bind_ip: this.value });
+    });
+    $('logLivePort').addEventListener('change', function () {
+      var p = parseInt(this.value, 10) || 5515;
+      state.live.port = p;
+      try { localStorage.setItem('cpe_live_port', String(p)); } catch (e) {}
+      renderLiveStatus(state.live.status || { running: false, port: p });
+    });
+    window.addEventListener('cpe:syslog', onSyslogEvent);
+
     // 级别
     $('logLevels').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-level]');
@@ -1399,7 +1731,8 @@
 
     // 列表
     $('logList').addEventListener('scroll', function () {
-      if (state.replay.active && state.replay.follow && Date.now() > state.scrollLock) {
+      if ((state.replay.active || (state.batch && state.batch.status === 'live')) &&
+          state.replay.follow && Date.now() > state.scrollLock) {
         var list = $('logList');
         var atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
         if (!atBottom) {
@@ -1540,7 +1873,10 @@
     $('btnLogFollow').addEventListener('click', function () {
       state.replay.follow = !state.replay.follow;
       updateReplay();
-      if (state.replay.active && state.replay.follow) scrollToBottom();
+      if (state.replay.follow &&
+          (state.replay.active || (state.batch && state.batch.status === 'live'))) {
+        scrollToBottom();
+      }
     });
 
     // 拖放导入
@@ -1596,7 +1932,9 @@
     $('logHighlight').value = saved;
     setHighlight(saved);
     switchTab('at');
-    loadBatches();
+    loadLiveInterfaces()
+      .then(loadLiveStatus)
+      .then(function () { loadBatches(); });
   }
 
   global.LogWorkspace = {

@@ -4,10 +4,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>CPE 实时路测轨迹追踪系统 v2.9</title>
+  <title>CPE 实时路测轨迹追踪系统 v2.10</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261127a" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128a" />
 </head>
 
 <body>
@@ -17,7 +17,7 @@
     <div class="brand">
       <div class="logo">📡</div>
       <span class="title">CPE 实时路测轨迹追踪</span>
-      <span class="ver">v2.9</span>
+      <span class="ver">v2.10</span>
     </div>
 
     <div class="workspace-switch" id="workspaceSwitch" role="tablist" aria-label="工作区">
@@ -313,6 +313,17 @@
       </div>
     </header>
 
+    <div class="log-live" id="logLiveBar">
+      <span class="log-live-dot" id="logLiveDot"></span>
+      <span class="log-live-title">实时接收</span>
+      <select id="logLiveBind" title="选择本机监听 IP"></select>
+      <input type="number" id="logLivePort" value="5515" min="1" max="65535" title="UDP/TCP 端口" />
+      <button class="btn primary small" id="btnLiveStart">开始监听</button>
+      <button class="btn small" id="btnLiveStop" disabled>停止</button>
+      <span class="log-live-status" id="logLiveStatus">未启动</span>
+      <span class="log-live-hint" id="logLiveHint">在 CPE 远程日志填本机 IP:5515</span>
+    </div>
+
     <div class="log-grid">
       <aside class="log-side">
         <div class="log-side-block">
@@ -457,9 +468,9 @@
     <div class="log-drop" id="logDrop" hidden><div>松开导入日志包</div></div>
   </section>
 
-  <script src="/static/js/coord.js?v=20261127a"></script>
-  <script src="/static/js/map-engine.js?v=20261127a"></script>
-  <script src="/static/js/app.js?v=20261127a"></script>
+  <script src="/static/js/coord.js?v=20261128a"></script>
+  <script src="/static/js/map-engine.js?v=20261128a"></script>
+  <script src="/static/js/app.js?v=20261128a"></script>
 </body>
 
 </html>

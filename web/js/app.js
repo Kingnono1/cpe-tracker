@@ -466,6 +466,11 @@
       if (msg.type === 'point') onPoint(msg.data);
       else if (msg.type === 'status') onStatus(msg.data);
       else if (msg.type === 'system') onSystem(msg);
+      else if (msg.type === 'syslog' || msg.type === 'syslog_status') {
+        try {
+          window.dispatchEvent(new CustomEvent('cpe:syslog', { detail: msg }));
+        } catch (e) { /* 日志工作区未打开时忽略 */ }
+      }
     };
 
     ws.onclose = function () {
@@ -1314,13 +1319,13 @@
     if (!document.querySelector('link[data-logs-css]')) {
       var link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = '/static/css/logs.css?v=20261127a';
+      link.href = '/static/css/logs.css?v=20261128a';
       link.setAttribute('data-logs-css', '1');
       document.head.appendChild(link);
     }
     if (logsAssetsLoaded || document.querySelector('script[data-logs-js]')) return;
     var script = document.createElement('script');
-    script.src = '/static/js/logs.js?v=20261127a';
+    script.src = '/static/js/logs.js?v=20261128a';
     script.setAttribute('data-logs-js', '1');
     script.onload = function () {
       logsAssetsLoaded = true;

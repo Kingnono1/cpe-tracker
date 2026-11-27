@@ -79,6 +79,57 @@
   transition: width .2s linear;
 }
 
+/* ---------------------------------------------------------------- 实时接收 */
+.log-live {
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.log-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+
+.log-live-dot.on {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, .15);
+  animation: log-live-pulse 1.6s infinite;
+}
+
+.log-live-dot.err { background: var(--danger); }
+
+@keyframes log-live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+.log-live-title { font-weight: 650; color: var(--text-1); }
+
+#logLiveBind { width: 174px; height: 26px; font-size: 10.5px; }
+#logLivePort { width: 66px; height: 26px; font-size: 11px; }
+
+.log-live-status { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.log-live-status.on { color: var(--success); }
+.log-live-status.err { color: var(--danger); }
+
+.log-live-hint {
+  margin-left: auto;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
 /* ---------------------------------------------------------------- 布局 */
 .log-grid {
   flex: 1 1 auto;
@@ -724,4 +775,7 @@
   .log-title { display: none; }
   #logBatch { width: 42vw; }
   .log-import { display: none; }
+  .log-live { flex-wrap: wrap; height: auto; padding: 5px 8px; }
+  .log-live-hint { width: 100%; margin-left: 0; }
+  #logLiveBind { width: 42vw; }
 }
