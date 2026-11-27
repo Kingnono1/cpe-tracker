@@ -4,10 +4,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>CPE 实时路测轨迹追踪系统 v2.10.1</title>
+  <title>CPE 实时路测轨迹追踪系统 v2.11</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261128b" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128c" />
 </head>
 
 <body>
@@ -17,7 +17,7 @@
     <div class="brand">
       <div class="logo">📡</div>
       <span class="title">CPE 实时路测轨迹追踪</span>
-      <span class="ver">v2.10.1</span>
+      <span class="ver">v2.11</span>
     </div>
 
     <div class="workspace-switch" id="workspaceSwitch" role="tablist" aria-label="工作区">
@@ -319,11 +319,14 @@
       <input id="logLiveBind" list="logLiveBindList" placeholder="本机监听 IP，如 192.168.8.211"
         autocomplete="off" spellcheck="false" title="可手动输入本机监听 IP" />
       <datalist id="logLiveBindList"></datalist>
-      <input type="number" id="logLivePort" value="514" min="1" max="65535" title="UDP/TCP 端口，CPE 不能选端口时用 514" />
+      <input type="number" id="logLivePort" value="5515" min="1" max="65535" title="UDP/TCP 端口；自动配置会写 IP:5515，设备只接受 IP 时才用 514" />
       <button class="btn primary small" id="btnLiveStart">开始监听</button>
       <button class="btn small" id="btnLiveStop" disabled>停止</button>
+      <button class="btn small" id="btnLiveAuto" title="登录 CPE，把远程日志指向本机 IP:端口">自动配置 CPE</button>
+      <button class="btn small" id="btnBackfillStop" hidden title="停止 HTTP 补漏">停补漏</button>
       <span class="log-live-status" id="logLiveStatus">未启动</span>
-      <span class="log-live-hint" id="logLiveHint">在 CPE 远程日志填本机 IP:514</span>
+      <span class="log-live-status" id="logBackfillStatus">补漏未启动</span>
+      <span class="log-live-hint" id="logLiveHint">在 CPE 远程日志填本机 IP:5515</span>
     </div>
 
     <div class="log-grid">
@@ -468,11 +471,47 @@
     </footer>
 
     <div class="log-drop" id="logDrop" hidden><div>松开导入日志包</div></div>
+
+    <div class="log-modal" id="logAutoModal" hidden>
+      <div class="log-modal-card">
+        <div class="log-modal-head">
+          <span>自动配置 CPE 远程日志</span>
+          <button class="btn icon" id="btnAutoClose" title="关闭">×</button>
+        </div>
+        <div class="log-modal-body">
+          <div class="log-modal-hint">
+            会登录 CPE，把远程日志服务器改成 <b>本机监听 IP:端口</b>，并回读确认。
+            CPE 页面没有端口输入框也可以试；设备只接受纯 IP 时会回退到 514。
+          </div>
+          <div class="log-modal-grid">
+            <label>CPE IP<input id="autoHost" placeholder="192.168.8.1" autocomplete="off" spellcheck="false" /></label>
+            <label>账号<input id="autoUser" value="admin" autocomplete="off" spellcheck="false" /></label>
+            <label class="full">密码<input id="autoPass" type="password" placeholder="已保存可留空" autocomplete="new-password" /></label>
+            <label class="full">
+              CPE 上填写的日志服务器 IP
+              <input id="autoServerIp" placeholder="留空则自动用本机到 CPE 的地址" autocomplete="off" spellcheck="false" />
+            </label>
+          </div>
+          <label class="log-modal-check">
+            <input type="checkbox" id="autoBackfill" checked />
+            同时启动 HTTP 补漏（30 秒拉一次 /goform/down）
+          </label>
+          <div class="log-modal-hint" id="autoHint">
+            日志服务器 IP 可以手动指定（例如 192.168.8.211）；留空时取上方监听 IP，
+            监听 IP 是 0.0.0.0 时自动解析到 CPE 的网卡地址。
+          </div>
+        </div>
+        <div class="log-modal-actions">
+          <button class="btn" id="btnAutoCancel">取消</button>
+          <button class="btn primary" id="btnAutoRun">自动配置并监听</button>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <script src="/static/js/coord.js?v=20261128b"></script>
-  <script src="/static/js/map-engine.js?v=20261128b"></script>
-  <script src="/static/js/app.js?v=20261128b"></script>
+  <script src="/static/js/coord.js?v=20261128c"></script>
+  <script src="/static/js/map-engine.js?v=20261128c"></script>
+  <script src="/static/js/app.js?v=20261128c"></script>
 </body>
 
 </html>

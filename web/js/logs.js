@@ -81,10 +81,11 @@
     scrollLock: 0,
     renderReq: false,
     live: {
-      running: false, batchId: null, bindIp: '0.0.0.0', port: 514,
+      running: false, batchId: null, bindIp: '0.0.0.0', port: 5515,
       status: null, addresses: [], pollTimer: null, refreshTimer: null,
       atSeq: 0, eventIds: {}
     },
+    backfill: { running: false, status: null, pollTimer: null },
     replay: {
       active: false, playing: false, cursor: 0,
       start: 0, end: 0, speed: 60, follow: true, timer: null
@@ -184,6 +185,10 @@
       var id = selectId;
       if (id == null && state.live.running && state.live.batchId) {
         id = state.live.batchId;
+      }
+      if (id == null && state.backfill.running && state.backfill.status &&
+          state.backfill.status.batch_id) {
+        id = state.backfill.status.batch_id;
       }
       if (id == null) {
         for (var i = 0; i < state.batches.length; i++) {
@@ -389,7 +394,7 @@
       var savedPort = '';
       try {
         saved = localStorage.getItem('cpe_live_bind') || '';
-        savedPort = localStorage.getItem('cpe_live_port_v2') || '';
+        savedPort = localStorage.getItem('cpe_live_port_v3') || '';
       } catch (e) {}
       var bind = saved || state.live.bindIp || '0.0.0.0';
       $('logLiveBind').value = bind;
@@ -492,14 +497,14 @@
       toast('监听 IP 格式不正确，请填本机 IPv4 地址', 'err');
       return;
     }
-    var port = parseInt($('logLivePort').value, 10) || 514;
+    var port = parseInt($('logLivePort').value, 10) || 5515;
     if (port < 1 || port > 65535) {
       toast('端口必须在 1-65535 之间', 'err');
       return;
     }
     try {
       localStorage.setItem('cpe_live_bind', bindIp);
-      localStorage.setItem('cpe_live_port_v2', String(port));
+      localStorage.setItem('cpe_live_port_v3', String(port));
     } catch (e) {}
     $('btnLiveStart').disabled = true;
     $('btnLiveStop').disabled = true;
@@ -582,6 +587,18 @@
         $('logHost').value = hostVal;
         $('logProc').value = procVal;
       }
+      if (state.batch) {
+        for (var bi = 0; bi < state.batches.length; bi++) {
+          if (Number(state.batches[bi].id) === Number(state.batch.id)) {
+            state.batches[bi].unique_count = state.batch.unique_count;
+            state.batches[bi].metric_count = state.batch.metric_count;
+            state.batches[bi].at_count = state.batch.at_count;
+            state.batches[bi].status = state.batch.status;
+            break;
+          }
+        }
+        renderBatchOptions(state.batch.id);
+      }
       applyFilters(false);
       renderAt();
       updateReplay();
@@ -635,8 +652,10 @@
     if (st.metrics != null) state.batch.metric_count = st.metrics;
     if (st.at != null) state.batch.at_count = st.at;
     if (st.packets != null) state.batch.total = st.packets;
-    state.live.status = st;
-    renderLiveStatus(st);
+    if (d.source !== 'backfill') {
+      state.live.status = st;
+      renderLiveStatus(st);
+    }
     scheduleLiveRefresh();
   }
 
@@ -647,7 +666,186 @@
       applyLiveStatus(msg.data || {});
       return;
     }
+    if (msg.type === 'syslog_backfill') {
+      renderBackfillStatus(msg.data || {});
+      return;
+    }
     if (msg.type === 'syslog') appendLiveData(msg.data || {});
+  }
+
+  /* ================================================================
+     CPE 自动配置 + HTTP 补漏
+     ================================================================ */
+  function renderBackfillStatus(st) {
+    st = st || {};
+    state.backfill.status = st;
+    state.backfill.running = !!st.running;
+    var el = $('logBackfillStatus');
+    $('btnBackfillStop').hidden = !state.backfill.running;
+    el.className = 'log-live-status' + (st.running ? ' on' : (st.error ? ' err' : ''));
+    if (st.running) {
+      el.textContent = '补漏中 · 上次 +' + (st.last_new || 0) + ' 行' +
+        (st.failures ? ' · 失败 ' + st.failures : '');
+    } else if (st.error) {
+      el.textContent = '补漏失败';
+    } else {
+      el.textContent = '补漏未启动';
+    }
+  }
+
+  function loadBackfillStatus() {
+    return api('/backfill/status').then(function (d) {
+      renderBackfillStatus(d || {});
+    }).catch(function () {
+      renderBackfillStatus({ running: false });
+    });
+  }
+
+  function stopBackfill() {
+    api('/backfill/stop', { method: 'POST' }).then(function (d) {
+      renderBackfillStatus(d.status || { running: false });
+      toast('HTTP 补漏已停止');
+    }).catch(function (e) {
+      toast('停止补漏失败: ' + e.message, 'err');
+    });
+  }
+
+  function openAutoModal() {
+    $('logAutoModal').hidden = false;
+    var bind = $('logLiveBind').value || '';
+    var serverIp = '';
+    if (bind && bind !== '0.0.0.0' && bind !== '127.0.0.1') {
+      serverIp = bind;
+    }
+    $('autoServerIp').value = serverIp;
+    $('autoHint').textContent =
+      '日志服务器 IP 可手动填写；留空时按监听 IP / 路由自动选择。';
+    api('/cpe/config').then(function (d) {
+      if (d) {
+        if (!$('autoHost').value) $('autoHost').value = d.host || '';
+        if (!$('autoUser').value) $('autoUser').value = d.username || 'admin';
+        if (!d.has_password) {
+          $('autoHint').textContent =
+            '路测页还没有保存 CPE 密码，请在下面填一次设备登录密码。';
+        }
+      }
+    }).catch(function () {});
+  }
+
+  function closeAutoModal() {
+    $('logAutoModal').hidden = true;
+    $('btnAutoRun').disabled = false;
+  }
+
+  function ensureLiveStarted() {
+    if (state.live.running) {
+      var existing = state.live.batchId ||
+        ((state.batch && state.batch.status === 'live') ? state.batch.id : null);
+      if (existing) {
+        state.live.batchId = existing;
+        return Promise.resolve({
+          batch_id: existing,
+          status: state.live.status || { running: true }
+        });
+      }
+      return Promise.reject(new Error('实时监听已在运行，但当前批次未加载，请刷新后重试'));
+    }
+    var bindIp = $('logLiveBind').value || '0.0.0.0';
+    var port = parseInt($('logLivePort').value, 10) || 5515;
+    $('btnLiveStart').disabled = true;
+    return api('/live/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bind_ip: bindIp, port: port, name: '自动配置 ' + (port) })
+    }).then(function (d) {
+      state.live.batchId = d.batch_id;
+      applyLiveStatus(d.status || { running: true, batch_id: d.batch_id });
+      return d;
+    });
+  }
+
+  function runAutoConfig() {
+    var host = ($('autoHost').value || '').trim();
+    var user = ($('autoUser').value || '').trim() || 'admin';
+    var pass = $('autoPass').value || '';
+    var serverIp = ($('autoServerIp').value || '').trim();
+    if (!host) {
+      toast('请填写 CPE IP', 'err');
+      return;
+    }
+    var bindIp = $('logLiveBind').value || '0.0.0.0';
+    var port = parseInt($('logLivePort').value, 10) || 5515;
+    var wantBackfill = $('autoBackfill').checked;
+    $('btnAutoRun').disabled = true;
+    $('autoHint').textContent = '正在启动监听并登录 CPE…';
+
+    var started = null;
+    ensureLiveStarted().then(function (liveResult) {
+      started = liveResult;
+      $('autoHint').textContent = '正在写 CPE 远程日志配置…';
+      return api('/live/autoconfig', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          host: host, username: user, password: pass,
+          bind_ip: bindIp, server_ip: serverIp,
+          port: port, protocol: 'UDP'
+        })
+      });
+    }).then(function (cfg) {
+      var msg = (cfg && cfg.message) || '自动配置完成';
+      if (cfg && cfg.ok) {
+        toast('已配置 CPE：' + (cfg.server || '') + ':' + (cfg.port || port), 'ok');
+      } else {
+        toast('CPE 配置未确认：' + msg, 'err');
+      }
+      if (wantBackfill) {
+        $('autoHint').textContent = '正在启动 HTTP 补漏…';
+        return api('/backfill/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            host: host, username: user, password: pass,
+            interval: 30, batch_id: started ? started.batch_id : null
+          })
+        }).then(function (bf) {
+          renderBackfillStatus(bf.status || { running: true });
+          return cfg;
+        }).catch(function (e) {
+          toast('HTTP 补漏启动失败：' + e.message, 'err');
+          return cfg;
+        });
+      }
+      return cfg;
+    }).then(function (cfg) {
+      $('autoPass').value = '';
+      closeAutoModal();
+      if (started && started.batch_id) loadBatches(started.batch_id);
+      if (cfg && cfg.ok) {
+        setImportStatus('已自动配置 CPE · 等待日志', 'ok');
+      } else if (cfg) {
+        setImportStatus('已启动监听/补漏；CPE 配置需确认', '');
+      }
+    }).catch(function (e) {
+      $('autoHint').textContent = '失败：' + e.message;
+      toast('自动配置失败：' + e.message, 'err');
+      $('btnAutoRun').disabled = false;
+      // 即使自动配置失败，若监听已启动，也允许 HTTP 补漏单独工作
+      if (wantBackfill) {
+        api('/backfill/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            host: host, username: user, password: pass,
+            interval: 30, batch_id: started ? started.batch_id : null
+          })
+        }).then(function (bf) {
+          renderBackfillStatus(bf.status || { running: true });
+          closeAutoModal();
+          if (bf.batch_id) loadBatches(bf.batch_id);
+        }).catch(function () {});
+      }
+    });
   }
 
   /* ================================================================
@@ -1645,15 +1843,20 @@
     // 实时监听
     $('btnLiveStart').addEventListener('click', startLive);
     $('btnLiveStop').addEventListener('click', stopLive);
+    $('btnLiveAuto').addEventListener('click', openAutoModal);
+    $('btnBackfillStop').addEventListener('click', stopBackfill);
+    $('btnAutoClose').addEventListener('click', closeAutoModal);
+    $('btnAutoCancel').addEventListener('click', closeAutoModal);
+    $('btnAutoRun').addEventListener('click', runAutoConfig);
     $('logLiveBind').addEventListener('change', function () {
       state.live.bindIp = this.value;
       try { localStorage.setItem('cpe_live_bind', this.value); } catch (e) {}
       renderLiveStatus(state.live.status || { running: false, bind_ip: this.value });
     });
     $('logLivePort').addEventListener('change', function () {
-      var p = parseInt(this.value, 10) || 514;
+      var p = parseInt(this.value, 10) || 5515;
       state.live.port = p;
-      try { localStorage.setItem('cpe_live_port_v2', String(p)); } catch (e) {}
+      try { localStorage.setItem('cpe_live_port_v3', String(p)); } catch (e) {}
       renderLiveStatus(state.live.status || { running: false, port: p });
     });
     window.addEventListener('cpe:syslog', onSyslogEvent);
@@ -1939,7 +2142,9 @@
     switchTab('at');
     loadLiveInterfaces()
       .then(loadLiveStatus)
+      .then(loadBackfillStatus)
       .then(function () { loadBatches(); });
+    setInterval(loadBackfillStatus, 3000);
   }
 
   global.LogWorkspace = {

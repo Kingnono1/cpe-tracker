@@ -122,6 +122,10 @@
 .log-live-status.on { color: var(--success); }
 .log-live-status.err { color: var(--danger); }
 
+#logBackfillStatus { color: var(--text-3); }
+#logBackfillStatus.on { color: #7c3aed; }
+#logBackfillStatus.err { color: var(--danger); }
+
 .log-live-hint {
   margin-left: auto;
   color: var(--text-3);
@@ -729,6 +733,99 @@
 }
 
 .log-drop[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- 自动配置弹窗 */
+.log-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(15, 23, 42, .45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.log-modal[hidden] { display: none; }
+
+.log-modal-card {
+  width: min(520px, 92vw);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.log-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px 0 14px;
+  background: var(--bg-surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.log-modal-body { padding: 14px; }
+
+.log-modal-hint {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.55;
+  margin-bottom: 12px;
+}
+
+.log-modal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.log-modal-grid label,
+.log-modal-check {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.log-modal-grid label.full { grid-column: 1 / -1; }
+
+.log-modal-grid input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-1);
+  background: var(--bg-surface);
+  outline: none;
+}
+
+.log-modal-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  margin: 12px 0 4px;
+  cursor: pointer;
+}
+
+.log-modal-check input { width: 14px; height: 14px; }
+
+.log-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface-2);
+}
 
 /* ---------------------------------------------------------------- 轻提示 */
 .log-toast {
