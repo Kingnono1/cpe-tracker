@@ -515,6 +515,7 @@
     renderLevelChips();
     syncPreset(name);
     applyFilters(true);
+    renderAt();
   }
 
   function hasFilters() {
