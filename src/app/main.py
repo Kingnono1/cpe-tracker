@@ -9,9 +9,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -20,7 +22,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1 import router as v1_router
-from app.config import MapMode, settings
+from app.config import MapMode, Settings, settings
 from app.repositories.sqlite_repo import SQLiteRepository
 from app.services.broadcaster import Broadcaster
 from app.services.collector import CollectorService, default_map_mode
@@ -30,6 +32,19 @@ from app.services.tile_downloader import TileDownloader
 from app.services.tiles import TileService
 from app.utils.browser import notify_user, open_url
 from app.utils.logging import logger, setup_logging
+
+
+def _build_syslog(settings: Settings) -> tuple[SyslogStore, SyslogImporter]:
+    """初始化日志库；失败时退到临时目录，不能拖垮主路测功能。"""
+    try:
+        syslog_dir = settings.data_dir / "syslog"
+        store = SyslogStore(syslog_dir / "syslog.db")
+        return store, SyslogImporter(store, syslog_dir / "imports")
+    except Exception as e:  # noqa: BLE001
+        fallback = Path(tempfile.gettempdir()) / "CPE-Tracker" / "syslog"
+        logger.error(f"日志库初始化失败，改用临时目录 {fallback}: {e}")
+        store = SyslogStore(fallback / "syslog.db")
+        return store, SyslogImporter(store, fallback / "imports")
 
 
 @contextlib.asynccontextmanager
@@ -53,9 +68,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     tiles = TileService(settings)
     collector = CollectorService(settings, broadcaster, repo)
     tile_dl = TileDownloader(settings)
-    syslog_dir = settings.data_dir / "syslog"
-    syslog_store = SyslogStore(syslog_dir / "syslog.db")
-    syslog_importer = SyslogImporter(syslog_store, syslog_dir / "imports")
+    syslog_store, syslog_importer = _build_syslog(settings)
 
     app.state.broadcaster = broadcaster
     app.state.repo = repo
