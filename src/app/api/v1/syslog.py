@@ -10,7 +10,16 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
-from app.dependencies import SyslogImporterDep, SyslogReceiverDep, SyslogStoreDep
+from app.dependencies import (
+    SettingsDep,
+    SyslogBackfillDep,
+    SyslogImporterDep,
+    SyslogReceiverDep,
+    SyslogStoreDep,
+)
+from app.config import Settings
+from app.services.syslog_device import CPEWebClient, CPEWebError, local_ip_for
+from app.utils.crypto import encrypt_password
 
 router = APIRouter(prefix="/syslog", tags=["syslog"])
 
@@ -32,12 +41,40 @@ class LiveStartRequest(BaseModel):
     """启动实时监听。"""
 
     bind_ip: str = Field(default="0.0.0.0", description="本机监听 IP")
-    port: int = Field(default=514, ge=1, le=65535, description="UDP/TCP 端口")
+    port: int = Field(default=5515, ge=1, le=65535, description="UDP/TCP 端口")
     name: str = Field(default="", description="批次名称，可空")
 
 
+class AutoConfigRequest(BaseModel):
+    """自动配置 CPE 远程日志。"""
+
+    host: str = Field(default="", description="CPE IP；空则用路测页配置")
+    username: str = Field(default="", description="CPE 账号；空则用路测页配置")
+    password: str = Field(default="", description="CPE 明文密码；空则用已保存密文")
+    bind_ip: str = Field(default="0.0.0.0", description="本机监听 IP；0.0.0.0 时自动解析")
+    server_ip: str = Field(
+        default="", description="写到 CPE 的日志服务器 IP；空则自动解析本机地址"
+    )
+    port: int = Field(default=5515, ge=1, le=65535, description="写入 CPE 的端口")
+    protocol: str = Field(default="UDP", description="UDP 或 TCP")
+
+
+class BackfillStartRequest(BaseModel):
+    """启动 HTTP 补漏。"""
+
+    host: str = Field(default="", description="CPE IP")
+    username: str = Field(default="", description="CPE 账号")
+    password: str = Field(default="", description="CPE 明文密码；空则用已保存密文")
+    interval: int = Field(default=30, ge=5, le=3600, description="拉取间隔（秒）")
+    batch_id: int | None = Field(default=None, description="并入哪个批次；空则新建")
+
+
 @router.get("/status", summary="日志工作区状态")
-async def status(store: SyslogStoreDep, receiver: SyslogReceiverDep) -> dict:
+async def status(
+    store: SyslogStoreDep,
+    receiver: SyslogReceiverDep,
+    backfill: SyslogBackfillDep,
+) -> dict:
     """返回当前日志库状态；实时接收在后续版本接入。"""
     batches = await asyncio.to_thread(store.list_batches)
     live = receiver.status()
@@ -47,6 +84,7 @@ async def status(store: SyslogStoreDep, receiver: SyslogReceiverDep) -> dict:
         "message": "支持离线导入与 UDP/TCP 实时接收",
         "batches": len(batches),
         "receiver": live,
+        "backfill": backfill.status(),
     }
 
 
@@ -72,7 +110,7 @@ async def interfaces() -> dict:
     return {
         "ok": True,
         "addresses": ["0.0.0.0"] + sorted(addresses),
-        "default_port": 514,
+        "default_port": 5515,
     }
 
 
@@ -104,6 +142,118 @@ async def live_stop(receiver: SyslogReceiverDep) -> dict:
     """停止收包；已收到的日志保留在当前批次里。"""
     await asyncio.to_thread(receiver.stop)
     return {"ok": True, "status": receiver.status()}
+
+
+def _resolve_credentials(
+    settings: Settings,
+    host: str,
+    username: str,
+    password: str,
+) -> tuple[str, str, str]:
+    """合并请求参数和路测页已保存的 CPE 凭据。"""
+    use_host = (host or settings.cpe_host).strip()
+    use_user = (username or settings.cpe_username or "admin").strip() or "admin"
+    if password:
+        try:
+            use_pass = encrypt_password(password)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+    else:
+        use_pass = settings.cpe_password_enc.strip()
+    if not use_pass:
+        raise HTTPException(
+            status_code=400,
+            detail="还没有 CPE 密码，请填一次设备登录密码（会按设备登录页规则加密）",
+        )
+    return use_host, use_user, use_pass
+
+
+@router.post("/live/autoconfig", summary="自动配置 CPE 远程日志")
+async def live_autoconfig(
+    req: AutoConfigRequest,
+    settings: SettingsDep,
+) -> dict:
+    """登录 CPE，把远程日志改成本机 ``IP:端口`` 并回读确认。
+
+    对应原版 ``point_device_to_us``：页面没有端口字段时，仍可把
+    ``IP:5515`` 写进后端保存接口。
+    """
+    host, user, password_enc = _resolve_credentials(
+        settings, req.host, req.username, req.password
+    )
+    bind_ip = (req.bind_ip or "0.0.0.0").strip()
+    server = (req.server_ip or "").strip()
+    if not server:
+        server = bind_ip
+        if not server or server == "0.0.0.0":
+            server = local_ip_for(host)
+    if not server:
+        raise HTTPException(
+            status_code=400,
+            detail=f"无法确定本机到 CPE {host} 的网卡地址，请手动指定监听 IP",
+        )
+    protocol = (req.protocol or "UDP").upper()
+    if protocol not in ("UDP", "TCP"):
+        raise HTTPException(status_code=400, detail="协议只能是 UDP 或 TCP")
+
+    def _do() -> dict:
+        client = CPEWebClient(host, user, password_enc)
+        client.login()
+        return client.point_remote_log(server, req.port, protocol)
+
+    try:
+        result = await asyncio.to_thread(_do)
+    except CPEWebError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"自动配置失败：{e}") from e
+    return {
+        "ok": bool(result.get("ok")),
+        "host": host,
+        "server": server,
+        "port": req.port,
+        "protocol": protocol,
+        **result,
+    }
+
+
+@router.get("/backfill/status", summary="HTTP 补漏状态")
+async def backfill_status(backfill: SyslogBackfillDep) -> dict:
+    """返回 HTTP 拉取状态。"""
+    return {"ok": True, **backfill.status()}
+
+
+@router.post("/backfill/start", summary="启动 HTTP 补漏")
+async def backfill_start(
+    req: BackfillStartRequest,
+    settings: SettingsDep,
+    backfill: SyslogBackfillDep,
+) -> dict:
+    """通过 ``/goform/down?filetype=sys_log`` 定时增量拉取日志。"""
+    if backfill.status().get("running"):
+        raise HTTPException(status_code=409, detail="HTTP 补漏已在运行")
+    host, user, password_enc = _resolve_credentials(
+        settings, req.host, req.username, req.password
+    )
+    try:
+        batch_id = await asyncio.to_thread(
+            backfill.start,
+            host,
+            user,
+            password_enc,
+            req.interval,
+            req.batch_id,
+        )
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"ok": True, "batch_id": batch_id, "status": backfill.status()}
+
+
+@router.post("/backfill/stop", summary="停止 HTTP 补漏")
+async def backfill_stop(backfill: SyslogBackfillDep) -> dict:
+    """停止 HTTP 拉取；已入库日志保留。"""
+    await asyncio.to_thread(backfill.stop)
+    return {"ok": True, "status": backfill.status()}
 
 
 @router.post("/import", summary="导入 syslog 压缩包或日志文件")

@@ -12,7 +12,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from app.services.syslog_parser import LEVEL_RANK, MetricSample, SyslogRecord
+from app.services.syslog_parser import (
+    LEVEL_RANK,
+    MetricSample,
+    SyslogRecord,
+    mask_sensitive,
+)
 from app.utils.logging import logger
 
 _SCHEMA = """
@@ -108,6 +113,7 @@ class SyslogStore:
         self._local = threading.local()
         self._lock = threading.Lock()
         conn = sqlite3.connect(self.db_path, timeout=10)
+        conn.row_factory = sqlite3.Row
         try:
             self._tune(conn)
             conn.executescript(_SCHEMA)
@@ -123,6 +129,7 @@ class SyslogStore:
                 """,
                 (_now(),),
             )
+            self._scrub_secrets(conn)
             conn.commit()
         finally:
             conn.close()
@@ -133,6 +140,22 @@ class SyslogStore:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA busy_timeout=5000")
+
+    @staticmethod
+    def _scrub_secrets(conn: sqlite3.Connection) -> None:
+        """把历史日志/收藏里的明文登录口令改成 ******。"""
+        for table in ("log_event", "log_bookmark"):
+            rows = conn.execute(
+                f"SELECT id, message FROM {table} "
+                "WHERE message LIKE '%input=%' OR lower(message) LIKE '%password%'"
+            ).fetchall()
+            for row in rows:
+                cleaned = mask_sensitive(row["message"] or "")
+                if cleaned != (row["message"] or ""):
+                    conn.execute(
+                        f"UPDATE {table} SET message=? WHERE id=?",
+                        (cleaned, row["id"]),
+                    )
 
     def _conn(self) -> sqlite3.Connection:
         if not hasattr(self._local, "conn"):
@@ -194,7 +217,11 @@ class SyslogStore:
         row = self._conn().execute(
             "SELECT * FROM log_batch WHERE id=?", (batch_id,)
         ).fetchone()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        item = dict(row)
+        item["message"] = mask_sensitive(item.get("message") or "")
+        return item
 
     def list_batches(self) -> list[dict[str, Any]]:
         rows = self._conn().execute(
@@ -231,7 +258,7 @@ class SyslogStore:
                     r.proc,
                     r.direction,
                     r.at_cmd,
-                    r.message,
+                    mask_sensitive(r.message),
                     r.source,
                     _dedup_key_value(r),
                 )
@@ -270,7 +297,7 @@ class SyslogStore:
             rec.proc,
             rec.direction,
             rec.at_cmd,
-            rec.message,
+            mask_sensitive(rec.message),
             rec.source,
             key,
         )
@@ -304,7 +331,11 @@ class SyslogStore:
                 """,
                 (event_id,),
             ).fetchone()
-            return dict(data) if data else None
+            if data is None:
+                return None
+            result = dict(data)
+            result["message"] = mask_sensitive(result.get("message") or "")
+            return result
 
     def insert_metrics(self, batch_id: int, metrics: Iterable[MetricSample]) -> int:
         rows = []
@@ -408,6 +439,35 @@ class SyslogStore:
         )
         return {"total": total, "levels": levels, "procs": procs, "hosts": hosts}
 
+    def counts(self, batch_id: int) -> dict[str, Any]:
+        """返回批次当前的事件/指标/AT 数和首末时间。
+
+        实时监听和 HTTP 补漏可能写同一个批次，批次计数必须从数据库
+        现算，不能各自用自己的内存计数器互相覆盖。
+        """
+        conn = self._conn()
+        row = conn.execute(
+            "SELECT COUNT(*) c, MIN(ts) f, MAX(ts) l FROM log_event WHERE batch_id=?",
+            (batch_id,),
+        ).fetchone()
+        metrics = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM log_metric WHERE batch_id=?", (batch_id,)
+            ).fetchone()[0]
+        )
+        at_count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM log_at WHERE batch_id=?", (batch_id,)
+            ).fetchone()[0]
+        )
+        return {
+            "events": int(row["c"]),
+            "metrics": metrics,
+            "at": at_count,
+            "first_ts": row["f"],
+            "last_ts": row["l"],
+        }
+
     def events(
         self,
         batch_id: int,
@@ -442,7 +502,12 @@ class SyslogStore:
             """,
             args + [limit, offset],
         ).fetchall()
-        return {"total": total, "events": [dict(r) for r in rows]}
+        events = []
+        for row in rows:
+            item = dict(row)
+            item["message"] = mask_sensitive(item.get("message") or "")
+            events.append(item)
+        return {"total": total, "events": events}
 
     def get_event(self, event_id: int) -> Optional[dict[str, Any]]:
         row = self._conn().execute(
@@ -453,7 +518,11 @@ class SyslogStore:
             """,
             (event_id,),
         ).fetchone()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        item = dict(row)
+        item["message"] = mask_sensitive(item.get("message") or "")
+        return item
 
     def metrics(self, batch_id: int) -> dict[str, Any]:
         rows = self._conn().execute(
@@ -482,7 +551,10 @@ class SyslogStore:
             """,
             (batch_id, limit),
         ).fetchall()
-        return [dict(r) for r in rows]
+        out = []
+        for row in rows:
+            out.append(dict(row))
+        return out
 
     def snapshot(
         self,
@@ -519,7 +591,12 @@ class SyslogStore:
                 "SELECT * FROM log_bookmark WHERE batch_id=? ORDER BY id DESC",
                 (batch_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["message"] = mask_sensitive(item.get("message") or "")
+            out.append(item)
+        return out
 
     def add_bookmark(self, event_id: int, note: str = "") -> Optional[dict[str, Any]]:
         event = self.get_event(event_id)
@@ -539,7 +616,9 @@ class SyslogStore:
                     old = conn.execute(
                         "SELECT * FROM log_bookmark WHERE id=?", (old["id"],)
                     ).fetchone()
-                return dict(old)
+                item = dict(old)
+                item["message"] = mask_sensitive(item.get("message") or "")
+                return item
             cur = conn.execute(
                 """
                 INSERT INTO log_bookmark
@@ -562,7 +641,9 @@ class SyslogStore:
             row = conn.execute(
                 "SELECT * FROM log_bookmark WHERE id=?", (cur.lastrowid,)
             ).fetchone()
-            return dict(row)
+            item = dict(row)
+            item["message"] = mask_sensitive(item.get("message") or "")
+            return item
 
     def update_bookmark(self, bookmark_id: int, note: str) -> Optional[dict[str, Any]]:
         with self._lock:
@@ -574,7 +655,11 @@ class SyslogStore:
         row = self._conn().execute(
             "SELECT * FROM log_bookmark WHERE id=?", (bookmark_id,)
         ).fetchone()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        item = dict(row)
+        item["message"] = mask_sensitive(item.get("message") or "")
+        return item
 
     def delete_bookmark(self, bookmark_id: int) -> None:
         with self._lock:

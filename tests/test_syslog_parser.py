@@ -10,6 +10,7 @@ from app.services.syslog_parser import (
     compute_rates,
     detect_format,
     extract_metrics,
+    mask_sensitive,
     merge_records,
     normalize_controls,
     normalize_level,
@@ -17,6 +18,12 @@ from app.services.syslog_parser import (
     parse_line,
     parse_lines,
 )
+
+
+def test_mask_sensitive_login_password():
+    text = "goahead: UserLogin, input=admin,Secret123"
+    assert mask_sensitive(text) == "goahead: UserLogin, input=admin,******"
+    assert "Secret123" not in mask_sensitive(text)
 
 
 def test_detect_format_for_all_four_shapes():

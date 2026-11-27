@@ -211,6 +211,27 @@ def normalize_controls(text: str) -> str:
     return re.sub(r"\^[Mm](?=\s|$|\^)", "\n", text)
 
 
+def mask_sensitive(text: str) -> str:
+    """日志展示/入库前遮盖明显的口令字段。
+
+    这个 CPE 的 goahead 会把网页登录写成 ``UserLogin, input=admin,密码``；
+    密码不应该出现在界面、收藏、导出或分享出去的日志里。
+    """
+    if not text:
+        return text
+    text = re.sub(
+        r"(?i)(UserLogin,\s*input=[^,\s]+,)([^,\s]+)",
+        r"\1******",
+        text,
+    )
+    text = re.sub(
+        r"(?i)\b(password|passwd|pwd)\s*[=:]\s*[^\s,;]+",
+        r"\1=******",
+        text,
+    )
+    return text
+
+
 def detect_format(line: str) -> str:
     """判断一行属于哪种日志格式。"""
     text = line.lstrip("\ufeff").strip()
@@ -270,6 +291,11 @@ def _apply_at(rec: SyslogRecord) -> None:
         rec.direction = "R"
         first = body.split("\n", 1)[0].strip()
         rec.at_cmd = first.split(":", 1)[0].strip() or first[:24]
+
+
+def apply_at_fields(rec: SyslogRecord) -> None:
+    """给手工构造的 SyslogRecord 补上 Write/Read 方向与 AT 命令名。"""
+    _apply_at(rec)
 
 
 def _new_record(**kwargs: Any) -> SyslogRecord:
@@ -556,6 +582,7 @@ def assign_backfill_times(records: list[SyslogRecord]) -> None:
 def split_at_payload(message: str) -> list[str]:
     """把一条 Read 正文拆成多行响应（去掉空行和 OK/ERROR）。"""
     text = normalize_controls(message)
+    text = re.sub(r"^Read\[\d+\]:\s?", "", text, count=1)
     out: list[str] = []
     for line in text.split("\n"):
         line = line.strip()
@@ -984,12 +1011,14 @@ __all__ = [
     "MetricSample",
     "SyslogRecord",
     "assign_backfill_times",
+    "apply_at_fields",
     "compute_rates",
     "decode_line",
     "dedup_key",
     "detect_format",
     "extract_metrics",
     "merge_records",
+    "mask_sensitive",
     "normalize_controls",
     "normalize_level",
     "pair_at",

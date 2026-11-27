@@ -15,6 +15,7 @@ from app.repositories.sqlite_repo import SQLiteRepository
 from app.services.broadcaster import Broadcaster
 from app.services.collector import CollectorService
 from app.services.syslog_importer import SyslogImporter
+from app.services.syslog_backfill import SyslogBackfill
 from app.services.syslog_receiver import SyslogReceiver
 from app.services.syslog_store import SyslogStore
 from app.services.tile_downloader import TileDownloader
@@ -96,6 +97,11 @@ def get_syslog_receiver(request: Request) -> SyslogReceiver:
     return request.app.state.syslog_receiver
 
 
+def get_syslog_backfill(request: Request) -> SyslogBackfill:
+    """取 HTTP 补漏单例。"""
+    return request.app.state.syslog_backfill
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 CollectorDep = Annotated[CollectorService, Depends(get_collector)]
 TilesDep = Annotated[TileService, Depends(get_tiles)]
@@ -105,3 +111,4 @@ BroadcasterDep = Annotated[Broadcaster, Depends(get_broadcaster)]
 SyslogStoreDep = Annotated[SyslogStore, Depends(get_syslog_store)]
 SyslogImporterDep = Annotated[SyslogImporter, Depends(get_syslog_importer)]
 SyslogReceiverDep = Annotated[SyslogReceiver, Depends(get_syslog_receiver)]
+SyslogBackfillDep = Annotated[SyslogBackfill, Depends(get_syslog_backfill)]

@@ -473,17 +473,18 @@ class SyslogReceiver:
                 self._at += len(pending_at)
             if time.monotonic() - last_batch_update > 1.0:
                 last_batch_update = time.monotonic()
+                counts = self.store.counts(batch_id)
                 self.store.update_batch(
                     batch_id,
                     total=self._packets,
-                    unique_count=self._events,
-                    metric_count=self._metrics,
-                    at_count=self._at,
-                    first_ts=self._first_ts,
-                    last_ts=self._last_ts,
+                    unique_count=counts["events"],
+                    metric_count=counts["metrics"],
+                    at_count=counts["at"],
+                    first_ts=counts["first_ts"],
+                    last_ts=counts["last_ts"],
                     message=(
                         f"监听 {self._bind_ip}:{self._port} · "
-                        f"收包 {self._packets} · 日志 {self._events}"
+                        f"收包 {self._packets} · 日志 {counts['events']}"
                     ),
                 )
             if events_out or metrics_out or at_out:
