@@ -12,7 +12,7 @@
 #   python3 -m pip install --upgrade pip
 #   python3 -m pip install --user \
 #       pyinstaller fastapi "uvicorn[standard]" httpx pydantic pydantic-settings \
-#       loguru python-multipart pycryptodome pywebview
+#       loguru python-multipart pycryptodome pywebview eval_type_backport
 #
 # 用法：
 #   bash packaging/build_deb.sh
@@ -21,7 +21,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="$(cat "$ROOT/VERSION")"
+VERSION="$(tr -d '\r' < "$ROOT/VERSION" | head -n1)"
 WORK="${TMPDIR:-/tmp}/cpebuild"
 DIST="$WORK/dist"
 DEBROOT="$WORK/debroot"
@@ -192,9 +192,10 @@ Maintainer: CPE Tracker <noreply@local>
 Installed-Size: $SIZE
 Depends: libc6 (>= $GLIBC_BUILD), libgcc-s1, xdg-utils, gir1.2-gtk-3.0, gir1.2-webkit2-4.0 | gir1.2-webkit2-4.1, libwebkit2gtk-4.0-37 | libwebkit2gtk-4.1-0, libgirepository-1.0-1
 Recommends: zenity | kdialog, libnotify-bin, x11-utils
-Description: CPE real-time drive-test tracker
- Local web app that polls a CPE over HTTP, draws RSRP/SINR quality
- colored tracks on an offline-capable map, and exports CSV/KML.
+Description: CPE real-time drive-test tracker and syslog console
+ Local web app for CPE drive-test tracking and syslog diagnosis:
+ real-time UDP/TCP syslog, live AT/signal curves/replay, map tracks,
+ and CSV/KML export.
  .
  Data is stored in ~/.cpe-tracker. The UI opens in your default browser.
  A desktop entry named "CPE Tracker 诊断" prints diagnostics and logs.

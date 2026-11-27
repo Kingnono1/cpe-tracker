@@ -26,6 +26,9 @@ def main() -> None:
     dist = metadata.distribution("pywebview")
     path = Path(dist.locate_file("webview/platforms/gtk.py"))
     text = path.read_text(encoding="utf-8")
+    if "hasattr(action, 'get_frame_name')" in text:
+        print("[patch_pywebview] already patched, skip")
+        return
 
     text = _replace_once(
         text,
