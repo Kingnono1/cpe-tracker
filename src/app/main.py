@@ -29,6 +29,7 @@ from app.services.collector import CollectorService, default_map_mode
 from app.services.syslog_importer import SyslogImporter
 from app.services.syslog_backfill import SyslogBackfill
 from app.services.syslog_receiver import SyslogReceiver
+from app.services.syslog_storage import SyslogStorage
 from app.services.syslog_store import SyslogStore
 from app.services.tile_downloader import TileDownloader
 from app.services.tiles import TileService
@@ -36,17 +37,21 @@ from app.utils.browser import notify_user, open_url
 from app.utils.logging import logger, setup_logging
 
 
-def _build_syslog(settings: Settings) -> tuple[SyslogStore, SyslogImporter]:
+def _build_syslog(
+    settings: Settings,
+) -> tuple[SyslogStore, SyslogImporter, SyslogStorage]:
     """初始化日志库；失败时退到临时目录，不能拖垮主路测功能。"""
+    base = settings.data_dir / "syslog"
+    storage = SyslogStorage(base)
     try:
-        syslog_dir = settings.data_dir / "syslog"
+        syslog_dir = storage.current_dir()
         store = SyslogStore(syslog_dir / "syslog.db")
-        return store, SyslogImporter(store, syslog_dir / "imports")
+        return store, SyslogImporter(store, syslog_dir / "imports"), storage
     except Exception as e:  # noqa: BLE001
         fallback = Path(tempfile.gettempdir()) / "CPE-Tracker" / "syslog"
         logger.error(f"日志库初始化失败，改用临时目录 {fallback}: {e}")
         store = SyslogStore(fallback / "syslog.db")
-        return store, SyslogImporter(store, fallback / "imports")
+        return store, SyslogImporter(store, fallback / "imports"), storage
 
 
 @contextlib.asynccontextmanager
@@ -70,7 +75,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     tiles = TileService(settings)
     collector = CollectorService(settings, broadcaster, repo)
     tile_dl = TileDownloader(settings)
-    syslog_store, syslog_importer = _build_syslog(settings)
+    syslog_store, syslog_importer, syslog_storage = _build_syslog(settings)
     syslog_receiver = SyslogReceiver(
         syslog_store, broadcaster, asyncio.get_running_loop()
     )
@@ -85,6 +90,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.tile_dl = tile_dl
     app.state.syslog_store = syslog_store
     app.state.syslog_importer = syslog_importer
+    app.state.syslog_storage = syslog_storage
     app.state.syslog_receiver = syslog_receiver
     app.state.syslog_backfill = syslog_backfill
 

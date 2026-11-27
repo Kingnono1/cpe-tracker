@@ -712,14 +712,8 @@
 
   function openAutoModal() {
     $('logAutoModal').hidden = false;
-    var bind = $('logLiveBind').value || '';
-    var serverIp = '';
-    if (bind && bind !== '0.0.0.0' && bind !== '127.0.0.1') {
-      serverIp = bind;
-    }
-    $('autoServerIp').value = serverIp;
     $('autoHint').textContent =
-      '日志服务器 IP 可手动填写；留空时按监听 IP / 路由自动选择。';
+      '使用上方「日志服务器」IP/端口；同一个 IP 会写进 CPE 远程日志。';
     api('/cpe/config').then(function (d) {
       if (d) {
         if (!$('autoHost').value) $('autoHost').value = d.host || '';
@@ -768,7 +762,6 @@
     var host = ($('autoHost').value || '').trim();
     var user = ($('autoUser').value || '').trim() || 'admin';
     var pass = $('autoPass').value || '';
-    var serverIp = ($('autoServerIp').value || '').trim();
     if (!host) {
       toast('请填写 CPE IP', 'err');
       return;
@@ -788,7 +781,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           host: host, username: user, password: pass,
-          bind_ip: bindIp, server_ip: serverIp,
+          bind_ip: bindIp, server_ip: bindIp,
           port: port, protocol: 'UDP'
         })
       });
@@ -845,6 +838,56 @@
           if (bf.batch_id) loadBatches(bf.batch_id);
         }).catch(function () {});
       }
+    });
+  }
+
+  /* ================================================================
+     日志存储目录
+     ================================================================ */
+  function openStorageModal() {
+    $('logStorageModal').hidden = false;
+    $('storageHint').textContent = '';
+    api('/storage').then(function (d) {
+      $('storageCurrent').textContent = '当前：' + (d.dir || '—');
+      $('storagePath').value = d.dir || '';
+    }).catch(function (e) {
+      $('storageCurrent').textContent = '读取失败：' + e.message;
+    });
+  }
+
+  function closeStorageModal() {
+    $('logStorageModal').hidden = true;
+  }
+
+  function saveStorage() {
+    var path = ($('storagePath').value || '').trim();
+    if (!path) {
+      toast('请填写目录', 'err');
+      return;
+    }
+    $('btnStorageSave').disabled = true;
+    api('/storage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: path })
+    }).then(function (d) {
+      $('storageHint').textContent = (d.message || '已保存') + '（重启后生效）';
+      $('storageCurrent').textContent = '当前运行目录：' + (d.db_path || '');
+      toast('存储路径已保存，重启软件后生效', 'ok');
+      $('btnStorageSave').disabled = false;
+    }).catch(function (e) {
+      $('storageHint').textContent = '保存失败：' + e.message;
+      $('btnStorageSave').disabled = false;
+    });
+  }
+
+  function resetStorage() {
+    api('/storage/reset', { method: 'POST' }).then(function (d) {
+      $('storageHint').textContent = (d.message || '已恢复默认') + '（重启后生效）';
+      $('storageCurrent').textContent = '默认目录：' + (d.dir || '—');
+      toast('已恢复默认存储路径，重启后生效', 'ok');
+    }).catch(function (e) {
+      $('storageHint').textContent = '恢复失败：' + e.message;
     });
   }
 
@@ -1844,10 +1887,15 @@
     $('btnLiveStart').addEventListener('click', startLive);
     $('btnLiveStop').addEventListener('click', stopLive);
     $('btnLiveAuto').addEventListener('click', openAutoModal);
+    $('btnLogStorage').addEventListener('click', openStorageModal);
     $('btnBackfillStop').addEventListener('click', stopBackfill);
     $('btnAutoClose').addEventListener('click', closeAutoModal);
     $('btnAutoCancel').addEventListener('click', closeAutoModal);
     $('btnAutoRun').addEventListener('click', runAutoConfig);
+    $('btnStorageClose').addEventListener('click', closeStorageModal);
+    $('btnStorageCancel').addEventListener('click', closeStorageModal);
+    $('btnStorageSave').addEventListener('click', saveStorage);
+    $('btnStorageReset').addEventListener('click', resetStorage);
     $('logLiveBind').addEventListener('change', function () {
       state.live.bindIp = this.value;
       try { localStorage.setItem('cpe_live_bind', this.value); } catch (e) {}

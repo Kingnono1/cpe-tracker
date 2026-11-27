@@ -171,6 +171,20 @@ class SyslogStore:
             conn.close()
             self._local.conn = None
 
+    def backup_to(self, target: Path) -> bool:
+        """把当前日志库一致地复制到目标文件；目标已存在则不动。"""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            return False
+        with self._lock:
+            conn = self._conn()
+            dest = sqlite3.connect(target, timeout=10)
+            try:
+                conn.backup(dest)
+            finally:
+                dest.close()
+        return True
+
     # ------------------------------------------------------------------
     # 批次
     # ------------------------------------------------------------------

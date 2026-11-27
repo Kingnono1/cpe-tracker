@@ -17,6 +17,7 @@ from app.services.collector import CollectorService
 from app.services.syslog_importer import SyslogImporter
 from app.services.syslog_backfill import SyslogBackfill
 from app.services.syslog_receiver import SyslogReceiver
+from app.services.syslog_storage import SyslogStorage
 from app.services.syslog_store import SyslogStore
 from app.services.tile_downloader import TileDownloader
 from app.services.tiles import TileService
@@ -102,6 +103,11 @@ def get_syslog_backfill(request: Request) -> SyslogBackfill:
     return request.app.state.syslog_backfill
 
 
+def get_syslog_storage(request: Request) -> SyslogStorage:
+    """取日志存储目录配置。"""
+    return request.app.state.syslog_storage
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 CollectorDep = Annotated[CollectorService, Depends(get_collector)]
 TilesDep = Annotated[TileService, Depends(get_tiles)]
@@ -112,3 +118,4 @@ SyslogStoreDep = Annotated[SyslogStore, Depends(get_syslog_store)]
 SyslogImporterDep = Annotated[SyslogImporter, Depends(get_syslog_importer)]
 SyslogReceiverDep = Annotated[SyslogReceiver, Depends(get_syslog_receiver)]
 SyslogBackfillDep = Annotated[SyslogBackfill, Depends(get_syslog_backfill)]
+SyslogStorageDep = Annotated[SyslogStorage, Depends(get_syslog_storage)]

@@ -4,10 +4,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>CPE 实时路测轨迹追踪系统 v2.11</title>
+  <title>CPE 实时路测轨迹追踪系统 v2.12</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261128c" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128d" />
 </head>
 
 <body>
@@ -17,7 +17,7 @@
     <div class="brand">
       <div class="logo">📡</div>
       <span class="title">CPE 实时路测轨迹追踪</span>
-      <span class="ver">v2.11</span>
+      <span class="ver">v2.12</span>
     </div>
 
     <div class="workspace-switch" id="workspaceSwitch" role="tablist" aria-label="工作区">
@@ -315,14 +315,15 @@
 
     <div class="log-live" id="logLiveBar">
       <span class="log-live-dot" id="logLiveDot"></span>
-      <span class="log-live-title">实时接收</span>
-      <input id="logLiveBind" list="logLiveBindList" placeholder="本机监听 IP，如 192.168.8.211"
-        autocomplete="off" spellcheck="false" title="可手动输入本机监听 IP" />
+      <span class="log-live-title">日志服务器</span>
+      <input id="logLiveBind" list="logLiveBindList" placeholder="IP，如 192.168.8.211"
+        autocomplete="off" spellcheck="false" title="同一个 IP 用于本机监听和写入 CPE 远程日志" />
       <datalist id="logLiveBindList"></datalist>
       <input type="number" id="logLivePort" value="5515" min="1" max="65535" title="UDP/TCP 端口；自动配置会写 IP:5515，设备只接受 IP 时才用 514" />
       <button class="btn primary small" id="btnLiveStart">开始监听</button>
       <button class="btn small" id="btnLiveStop" disabled>停止</button>
       <button class="btn small" id="btnLiveAuto" title="登录 CPE，把远程日志指向本机 IP:端口">自动配置 CPE</button>
+      <button class="btn small" id="btnLogStorage" title="自定义日志库存储目录">存储路径</button>
       <button class="btn small" id="btnBackfillStop" hidden title="停止 HTTP 补漏">停补漏</button>
       <span class="log-live-status" id="logLiveStatus">未启动</span>
       <span class="log-live-status" id="logBackfillStatus">补漏未启动</span>
@@ -487,18 +488,14 @@
             <label>CPE IP<input id="autoHost" placeholder="192.168.8.1" autocomplete="off" spellcheck="false" /></label>
             <label>账号<input id="autoUser" value="admin" autocomplete="off" spellcheck="false" /></label>
             <label class="full">密码<input id="autoPass" type="password" placeholder="已保存可留空" autocomplete="new-password" /></label>
-            <label class="full">
-              CPE 上填写的日志服务器 IP
-              <input id="autoServerIp" placeholder="留空则自动用本机到 CPE 的地址" autocomplete="off" spellcheck="false" />
-            </label>
           </div>
           <label class="log-modal-check">
             <input type="checkbox" id="autoBackfill" checked />
             同时启动 HTTP 补漏（30 秒拉一次 /goform/down）
           </label>
           <div class="log-modal-hint" id="autoHint">
-            日志服务器 IP 可以手动指定（例如 192.168.8.211）；留空时取上方监听 IP，
-            监听 IP 是 0.0.0.0 时自动解析到 CPE 的网卡地址。
+            使用上方「日志服务器」IP/端口：同一个 IP 既用于本机监听，也会写进 CPE 远程日志。
+            如果 IP 是 0.0.0.0，会自动解析到 CPE 的网卡地址。
           </div>
         </div>
         <div class="log-modal-actions">
@@ -507,11 +504,38 @@
         </div>
       </div>
     </div>
+
+    <div class="log-modal" id="logStorageModal" hidden>
+      <div class="log-modal-card">
+        <div class="log-modal-head">
+          <span>日志存储路径</span>
+          <button class="btn icon" id="btnStorageClose" title="关闭">×</button>
+        </div>
+        <div class="log-modal-body">
+          <div class="log-modal-hint" id="storageCurrent">当前：—</div>
+          <div class="log-modal-grid">
+            <label class="full">新目录
+              <input id="storagePath" placeholder="/mnt/data/cpe-logs 或 D:\CPE-Logs" autocomplete="off" spellcheck="false" />
+            </label>
+          </div>
+          <div class="log-modal-hint">
+            保存后会先把当前日志库备份到新目录；重启软件后使用新目录。
+            目标目录已有 syslog.db 时不会覆盖，会直接使用目标库。
+          </div>
+          <div class="log-modal-hint" id="storageHint"></div>
+        </div>
+        <div class="log-modal-actions">
+          <button class="btn" id="btnStorageReset">恢复默认</button>
+          <button class="btn" id="btnStorageCancel">取消</button>
+          <button class="btn primary" id="btnStorageSave">保存</button>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <script src="/static/js/coord.js?v=20261128c"></script>
-  <script src="/static/js/map-engine.js?v=20261128c"></script>
-  <script src="/static/js/app.js?v=20261128c"></script>
+  <script src="/static/js/coord.js?v=20261128d"></script>
+  <script src="/static/js/map-engine.js?v=20261128d"></script>
+  <script src="/static/js/app.js?v=20261128d"></script>
 </body>
 
 </html>

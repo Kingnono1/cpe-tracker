@@ -1320,13 +1320,13 @@
     if (!document.querySelector('link[data-logs-css]')) {
       var link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = '/static/css/logs.css?v=20261128c';
+      link.href = '/static/css/logs.css?v=20261128d';
       link.setAttribute('data-logs-css', '1');
       document.head.appendChild(link);
     }
     if (logsAssetsLoaded || document.querySelector('script[data-logs-js]')) return;
     var script = document.createElement('script');
-    script.src = '/static/js/logs.js?v=20261128c';
+    script.src = '/static/js/logs.js?v=20261128d';
     script.setAttribute('data-logs-js', '1');
     script.onload = function () {
       logsAssetsLoaded = true;

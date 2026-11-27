@@ -15,6 +15,7 @@ from app.dependencies import (
     SyslogBackfillDep,
     SyslogImporterDep,
     SyslogReceiverDep,
+    SyslogStorageDep,
     SyslogStoreDep,
 )
 from app.config import Settings
@@ -67,6 +68,12 @@ class BackfillStartRequest(BaseModel):
     password: str = Field(default="", description="CPE 明文密码；空则用已保存密文")
     interval: int = Field(default=30, ge=5, le=3600, description="拉取间隔（秒）")
     batch_id: int | None = Field(default=None, description="并入哪个批次；空则新建")
+
+
+class StorageRequest(BaseModel):
+    """自定义日志库目录。"""
+
+    path: str = Field(description="新目录，必须可写")
 
 
 @router.get("/status", summary="日志工作区状态")
@@ -183,7 +190,7 @@ async def live_autoconfig(
     )
     bind_ip = (req.bind_ip or "0.0.0.0").strip()
     server = (req.server_ip or "").strip()
-    if not server:
+    if not server or server == "0.0.0.0":
         server = bind_ip
         if not server or server == "0.0.0.0":
             server = local_ip_for(host)
@@ -254,6 +261,63 @@ async def backfill_stop(backfill: SyslogBackfillDep) -> dict:
     """停止 HTTP 拉取；已入库日志保留。"""
     await asyncio.to_thread(backfill.stop)
     return {"ok": True, "status": backfill.status()}
+
+
+@router.get("/storage", summary="日志存储目录")
+async def storage_info(
+    store: SyslogStoreDep,
+    storage: SyslogStorageDep,
+) -> dict:
+    """返回当前日志库目录和默认目录。"""
+    current = storage.current_dir()
+    return {
+        "ok": True,
+        "dir": str(current),
+        "default_dir": str(storage.default_dir),
+        "db_path": str(store.db_path),
+    }
+
+
+@router.post("/storage", summary="设置日志存储目录")
+async def storage_set(
+    req: StorageRequest,
+    store: SyslogStoreDep,
+    storage: SyslogStorageDep,
+) -> dict:
+    """保存新目录，并把当前数据库备份过去（目标不存在时）。"""
+    raw = (req.path or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="目录不能为空")
+    try:
+        new_dir = await asyncio.to_thread(storage.set_dir, raw)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    target_db = new_dir / "syslog.db"
+    copied = await asyncio.to_thread(store.backup_to, target_db)
+    return {
+        "ok": True,
+        "dir": str(new_dir),
+        "default_dir": str(storage.default_dir),
+        "db_path": str(target_db),
+        "copied": bool(copied),
+        "restart_required": str(new_dir) != str(store.db_path.parent),
+        "message": (
+            f"已备份当前日志库到 {target_db}，重启软件后生效"
+            if copied else f"目标已有日志库 {target_db}，重启软件后使用该库"
+        ),
+    }
+
+
+@router.post("/storage/reset", summary="恢复默认日志目录")
+async def storage_reset(storage: SyslogStorageDep) -> dict:
+    """删除自定义目录配置；重启后回默认目录。"""
+    default = await asyncio.to_thread(storage.reset)
+    return {
+        "ok": True,
+        "dir": str(default),
+        "restart_required": True,
+        "message": "已恢复默认目录，重启软件后生效",
+    }
 
 
 @router.post("/import", summary="导入 syslog 压缩包或日志文件")
