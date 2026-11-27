@@ -151,6 +151,7 @@ class AtExchange:
     """``OK`` / ``ERROR`` / ``TIMEOUT`` / ``URC``。"""
     unsolicited: bool = False
     duration_ms: Optional[int] = None
+    host: str = ""
 
 
 @dataclass
@@ -576,11 +577,11 @@ def pair_at(records: Iterable[SyslogRecord], timeout: float = 15.0) -> list[AtEx
     日志里存在交叉上报，严格按协议配对反而容易错；这个策略对现场足够稳。
     """
     exchanges: list[AtExchange] = []
-    pending: Optional[tuple[str, Optional[datetime]]] = None
+    pending: Optional[tuple[str, Optional[datetime], str]] = None
 
     for rec in records:
         if rec.direction == "W" and rec.at_cmd:
-            pending = (rec.at_cmd, rec.ts or rec.local_ts)
+            pending = (rec.at_cmd, rec.ts or rec.local_ts, rec.host)
             continue
         if rec.direction != "R":
             continue
@@ -604,16 +605,17 @@ def pair_at(records: Iterable[SyslogRecord], timeout: float = 15.0) -> list[AtEx
                     response=text,
                     status=status or "URC",
                     unsolicited=True,
+                    host=rec.host,
                 )
             )
             continue
 
-        cmd, started = pending
+        cmd, started, host = pending
         if started is not None and read_ts is not None:
             duration = int((read_ts - started).total_seconds() * 1000)
             if (read_ts - started).total_seconds() > timeout:
                 exchanges.append(
-                    AtExchange(ts=started, command=cmd, status="TIMEOUT")
+                    AtExchange(ts=started, command=cmd, status="TIMEOUT", host=host)
                 )
                 pending = None
                 # 当前 Read 可能是下一条命令的主动上报
@@ -624,6 +626,7 @@ def pair_at(records: Iterable[SyslogRecord], timeout: float = 15.0) -> list[AtEx
                         response=text,
                         status=status or "URC",
                         unsolicited=True,
+                        host=rec.host,
                     )
                 )
                 continue
@@ -637,13 +640,16 @@ def pair_at(records: Iterable[SyslogRecord], timeout: float = 15.0) -> list[AtEx
                 response=text,
                 status=status,
                 duration_ms=duration,
+                host=host,
             )
         )
         pending = None
 
     if pending is not None:
-        cmd, started = pending
-        exchanges.append(AtExchange(ts=started, command=cmd, status="TIMEOUT"))
+        cmd, started, host = pending
+        exchanges.append(
+            AtExchange(ts=started, command=cmd, status="TIMEOUT", host=host)
+        )
     return exchanges
 
 
@@ -882,6 +888,48 @@ def compute_rates(
 
 
 # ---------------------------------------------------------------------------
+# 图表指标筛选
+# ---------------------------------------------------------------------------
+
+_CHART_PRIORITY: dict[str, tuple[str, ...]] = {
+    "rsrp": ("MONSC", "CERSSI", "ANLEVEL", "HCSQ"),
+    "rsrq": ("MONSC", "CERSSI", "ANLEVEL", "HCSQ"),
+    "sinr": ("MONSC", "CERSSI"),
+}
+
+
+def select_chart_metrics(
+    metrics: Iterable[MetricSample],
+    bucket_s: int = 5,
+) -> list[MetricSample]:
+    """同一指标有多个来源时只保留最可靠的一条，避免曲线互相打架。
+
+    RSRP/RSRQ/SINR 会同时出现在 MONSC、CERSSI、ANLEVEL、HCSQ 里；
+    NR 以 MONSC 为准，LTE 以 MONSC/CERSSI 为准。其他指标（温度、CPU、
+    速率等）原样保留。
+    """
+    best: dict[tuple[str, str, datetime], tuple[int, MetricSample]] = {}
+    keep: list[MetricSample] = []
+
+    for m in metrics:
+        order = _CHART_PRIORITY.get(m.kind)
+        if order is None or m.ts is None:
+            keep.append(m)
+            continue
+        cmd = (m.extra or {}).get("source_cmd", "")
+        rank = order.index(cmd) if cmd in order else len(order) + 1
+        bucket = m.ts.replace(second=(m.ts.second // bucket_s) * bucket_s, microsecond=0)
+        key = (m.host, m.kind, bucket)
+        old = best.get(key)
+        if old is None or rank < old[0]:
+            best[key] = (rank, m)
+
+    result = keep + [item[1] for item in best.values()]
+    result.sort(key=lambda x: (x.ts or datetime.max, x.kind))
+    return result
+
+
+# ---------------------------------------------------------------------------
 # 去重 / 合并
 # ---------------------------------------------------------------------------
 
@@ -948,5 +996,6 @@ __all__ = [
     "parse_device_clock",
     "parse_line",
     "parse_lines",
+    "select_chart_metrics",
     "split_at_payload",
 ]

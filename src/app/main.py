@@ -24,6 +24,8 @@ from app.config import MapMode, settings
 from app.repositories.sqlite_repo import SQLiteRepository
 from app.services.broadcaster import Broadcaster
 from app.services.collector import CollectorService, default_map_mode
+from app.services.syslog_importer import SyslogImporter
+from app.services.syslog_store import SyslogStore
 from app.services.tile_downloader import TileDownloader
 from app.services.tiles import TileService
 from app.utils.browser import notify_user, open_url
@@ -51,12 +53,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     tiles = TileService(settings)
     collector = CollectorService(settings, broadcaster, repo)
     tile_dl = TileDownloader(settings)
+    syslog_dir = settings.data_dir / "syslog"
+    syslog_store = SyslogStore(syslog_dir / "syslog.db")
+    syslog_importer = SyslogImporter(syslog_store, syslog_dir / "imports")
 
     app.state.broadcaster = broadcaster
     app.state.repo = repo
     app.state.tiles = tiles
     app.state.collector = collector
     app.state.tile_dl = tile_dl
+    app.state.syslog_store = syslog_store
+    app.state.syslog_importer = syslog_importer
 
     await collector.start()
 
@@ -97,6 +104,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await probe_task
         await collector.stop()
         await tiles.close()
+        syslog_importer.stop()
+        syslog_store.close()
         repo.close()
         logger.info("服务已关闭")
 

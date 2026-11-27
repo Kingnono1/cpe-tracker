@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import control, cpe, data, maps, session
+from app.api.v1 import control, cpe, data, maps, session, syslog
 
 router = APIRouter()
 router.include_router(control.router)
@@ -10,5 +10,6 @@ router.include_router(cpe.router)
 router.include_router(data.router)
 router.include_router(maps.router)
 router.include_router(session.router)
+router.include_router(syslog.router)
 
 __all__ = ["router"]

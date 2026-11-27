@@ -14,6 +14,8 @@ from app.config import Settings, get_settings
 from app.repositories.sqlite_repo import SQLiteRepository
 from app.services.broadcaster import Broadcaster
 from app.services.collector import CollectorService
+from app.services.syslog_importer import SyslogImporter
+from app.services.syslog_store import SyslogStore
 from app.services.tile_downloader import TileDownloader
 from app.services.tiles import TileService
 
@@ -78,9 +80,21 @@ def get_tile_dl(request: Request) -> TileDownloader:
     return request.app.state.tile_dl
 
 
+def get_syslog_store(request: Request) -> SyslogStore:
+    """取日志库单例。"""
+    return request.app.state.syslog_store
+
+
+def get_syslog_importer(request: Request) -> SyslogImporter:
+    """取日志导入器单例。"""
+    return request.app.state.syslog_importer
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 CollectorDep = Annotated[CollectorService, Depends(get_collector)]
 TilesDep = Annotated[TileService, Depends(get_tiles)]
 TileDlDep = Annotated[TileDownloader, Depends(get_tile_dl)]
 RepoDep = Annotated[SQLiteRepository, Depends(get_repo)]
 BroadcasterDep = Annotated[Broadcaster, Depends(get_broadcaster)]
+SyslogStoreDep = Annotated[SyslogStore, Depends(get_syslog_store)]
+SyslogImporterDep = Annotated[SyslogImporter, Depends(get_syslog_importer)]
