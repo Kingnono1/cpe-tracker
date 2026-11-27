@@ -114,6 +114,15 @@ class SyslogStore:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(log_at)")}
             if "host" not in cols:
                 conn.execute("ALTER TABLE log_at ADD COLUMN host TEXT DEFAULT ''")
+            # 进程上次异常退出时，实时批次会停留在 live；下次启动时收尾
+            conn.execute(
+                """
+                UPDATE log_batch
+                SET status='done', message='上次实时会话已结束', updated_at=?
+                WHERE status='live'
+                """,
+                (_now(),),
+            )
             conn.commit()
         finally:
             conn.close()
@@ -243,6 +252,59 @@ class SyslogStore:
             )
             conn.commit()
             return conn.total_changes - before
+
+    def insert_live_event(
+        self, batch_id: int, rec: SyslogRecord
+    ) -> Optional[dict[str, Any]]:
+        """实时流单条写入，返回带数据库 id 的日志，供前端收藏/定位。"""
+        ts = rec.ts or rec.local_ts
+        if ts is None:
+            return None
+        key = _dedup_key_value(rec)
+        row = (
+            batch_id,
+            ts.isoformat(sep=" ", timespec="seconds"),
+            rec.host,
+            rec.level,
+            LEVEL_RANK.get(rec.level, -1),
+            rec.proc,
+            rec.direction,
+            rec.at_cmd,
+            rec.message,
+            rec.source,
+            key,
+        )
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO log_event
+                    (batch_id, ts, host, level, level_rank, proc, direction,
+                     at_cmd, message, source, dedup_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                row,
+            )
+            conn.commit()
+            if cur.rowcount:
+                event_id = int(cur.lastrowid)
+            else:
+                found = conn.execute(
+                    "SELECT id FROM log_event WHERE batch_id=? AND dedup_key=?",
+                    (batch_id, key),
+                ).fetchone()
+                if found is None:
+                    return None
+                event_id = int(found["id"])
+            data = conn.execute(
+                """
+                SELECT id, batch_id, ts, host, level, proc, direction, at_cmd,
+                       message, source
+                FROM log_event WHERE id=?
+                """,
+                (event_id,),
+            ).fetchone()
+            return dict(data) if data else None
 
     def insert_metrics(self, batch_id: int, metrics: Iterable[MetricSample]) -> int:
         rows = []

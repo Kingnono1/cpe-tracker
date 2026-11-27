@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
-from app.dependencies import SyslogImporterDep, SyslogStoreDep
+from app.dependencies import SyslogImporterDep, SyslogReceiverDep, SyslogStoreDep
 
 router = APIRouter(prefix="/syslog", tags=["syslog"])
 
@@ -28,15 +28,25 @@ class BookmarkNote(BaseModel):
     note: str = ""
 
 
+class LiveStartRequest(BaseModel):
+    """启动实时监听。"""
+
+    bind_ip: str = Field(default="0.0.0.0", description="本机监听 IP")
+    port: int = Field(default=5515, ge=1, le=65535, description="UDP/TCP 端口")
+    name: str = Field(default="", description="批次名称，可空")
+
+
 @router.get("/status", summary="日志工作区状态")
-async def status(store: SyslogStoreDep) -> dict:
+async def status(store: SyslogStoreDep, receiver: SyslogReceiverDep) -> dict:
     """返回当前日志库状态；实时接收在后续版本接入。"""
     batches = await asyncio.to_thread(store.list_batches)
+    live = receiver.status()
     return {
         "ok": True,
-        "live": False,
-        "message": "当前为离线日志诊断模式，实时接收将在后续版本接入",
+        "live": bool(live.get("running")),
+        "message": "支持离线导入与 UDP/TCP 实时接收",
         "batches": len(batches),
+        "receiver": live,
     }
 
 
@@ -64,6 +74,36 @@ async def interfaces() -> dict:
         "addresses": ["0.0.0.0"] + sorted(addresses),
         "default_port": 5515,
     }
+
+
+@router.get("/live/status", summary="实时监听状态")
+async def live_status(receiver: SyslogReceiverDep) -> dict:
+    """返回 UDP/TCP 监听状态、收包数和当前批次。"""
+    return {"ok": True, **receiver.status()}
+
+
+@router.post("/live/start", summary="开始实时监听")
+async def live_start(
+    req: LiveStartRequest,
+    receiver: SyslogReceiverDep,
+) -> dict:
+    """绑定本机 IP/端口，创建实时批次并开始收包。"""
+    if receiver.status().get("running"):
+        raise HTTPException(status_code=409, detail="实时接收已在运行，请先停止")
+    try:
+        batch_id = await asyncio.to_thread(
+            receiver.start, req.bind_ip, req.port, req.name
+        )
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"ok": True, "batch_id": batch_id, "status": receiver.status()}
+
+
+@router.post("/live/stop", summary="停止实时监听")
+async def live_stop(receiver: SyslogReceiverDep) -> dict:
+    """停止收包；已收到的日志保留在当前批次里。"""
+    await asyncio.to_thread(receiver.stop)
+    return {"ok": True, "status": receiver.status()}
 
 
 @router.post("/import", summary="导入 syslog 压缩包或日志文件")
