@@ -237,6 +237,7 @@
     $('logSearch').value = '';
     $('logRows').innerHTML = '';
     $('btnLogDelete').disabled = true;
+    $('logProgressWrap').hidden = true;
     $('logCount').textContent = '0 条';
     $('logHint').textContent = '导入 syslog.tar.gz 开始';
     renderBookmarks();
