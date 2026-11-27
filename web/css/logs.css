@@ -190,6 +190,16 @@
   font-size: 11.5px;
 }
 
+.log-side input[type="datetime-local"] {
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-1);
+  font-family: inherit;
+  outline: none;
+}
+
 .log-side input + input,
 .log-side select + select,
 .log-side input + select { margin-top: 5px; }

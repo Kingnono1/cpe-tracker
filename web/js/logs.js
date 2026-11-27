@@ -66,6 +66,7 @@
     host: '',
     proc: '',
     q: '',
+    issueMode: false,
     from: null,
     to: null,
     hlTerms: [],
@@ -229,6 +230,7 @@
     state.host = '';
     state.proc = '';
     state.q = '';
+    state.issueMode = false;
     $('logLevels').innerHTML = '';
     $('logHost').innerHTML = '<option value="">全部</option>';
     $('logProc').innerHTML = '<option value="">全部</option>';
@@ -285,6 +287,7 @@
       state.host = hosts.length ? hosts[0].name : '';
       state.proc = '';
       state.q = '';
+      state.issueMode = false;
       state.from = null;
       state.to = null;
       state.levels = { err: true, warning: true, notice: true, info: true, debug: true, unknown: true };
@@ -294,7 +297,7 @@
       renderHostOptions();
       renderProcOptions();
       renderLevelChips();
-      syncPreset('all');
+      syncPreset('');
 
       var first = parseTs(state.batch.first_ts) || (state.events.length ? parseTs(state.events[0].ts) : 0);
       var last = parseTs(state.batch.last_ts) || (state.events.length ? parseTs(state.events[state.events.length - 1].ts) : 0);
@@ -481,13 +484,20 @@
   }
 
   function applyPreset(name) {
+    state.issueMode = false;
     state.levels = { err: true, warning: true, notice: true, info: true, debug: true, unknown: true };
     state.q = '';
     state.proc = '';
     $('logSearch').value = '';
     $('logProc').value = '';
-    if (name === 'issue') {
+    if (name === 'all') {
+      state.host = '';
+      $('logHost').value = '';
+    } else if (name === 'issue') {
+      state.issueMode = true;
       state.levels = { err: true, warning: true, notice: true, info: false, debug: false, unknown: false };
+      state.host = '';
+      $('logHost').value = '';
     } else if (name === 'net') {
       state.q = 'reg';
       $('logSearch').value = 'reg';
@@ -507,7 +517,7 @@
   }
 
   function hasFilters() {
-    if (state.host || state.proc || state.q || state.from || state.to) return true;
+    if (state.host || state.proc || state.q || state.from || state.to || state.issueMode) return true;
     for (var i = 0; i < LEVELS.length; i++) {
       if (!state.levels[LEVELS[i]]) return true;
     }
@@ -528,7 +538,11 @@
     for (var i = 0; i < state.events.length; i++) {
       var e = state.events[i];
       var lv = e.level || 'unknown';
-      if (!state.levels[lv]) continue;
+      if (state.issueMode) {
+        if (!matchesIssue(e)) continue;
+      } else if (!state.levels[lv]) {
+        continue;
+      }
       if (state.host && e.host !== state.host) continue;
       if (state.proc && e.proc !== state.proc) continue;
       if (state.from || state.to) {
@@ -552,6 +566,13 @@
     updateEmpty();
     updateChartHost();
     drawChart();
+  }
+
+  function matchesIssue(e) {
+    var lv = e.level || 'unknown';
+    if (lv === 'err' || lv === 'warning' || lv === 'notice') return true;
+    var text = (e.message || '') + ' ' + (e.proc || '');
+    return /(静默|恢复|断链|failed|failure|error|timeout|refused|reset|异常)/i.test(text);
   }
 
   function updateChartHost() {
@@ -1303,6 +1324,7 @@
       var b = e.target.closest('button[data-level]');
       if (!b) return;
       var lv = b.dataset.level;
+      state.issueMode = false;
       state.levels[lv] = !state.levels[lv];
       b.classList.toggle('active', state.levels[lv]);
       syncPreset('');
@@ -1358,6 +1380,7 @@
       state.host = '';
       state.proc = '';
       state.q = '';
+      state.issueMode = false;
       state.from = null;
       state.to = null;
       $('logHost').value = '';

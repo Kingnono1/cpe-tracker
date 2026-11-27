@@ -50,6 +50,11 @@ async def interfaces() -> dict:
     except OSError:
         pass
     try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            addresses.add(ip)
+    except OSError:
+        pass
+    try:
         for item in socket.getaddrinfo("localhost", None, socket.AF_INET):
             addresses.add(item[4][0])
     except OSError:
