@@ -88,21 +88,31 @@ if [ "${SKIP_APT_UPDATE:-0}" != "1" ]; then
     apt-get update -y
 fi
 # 系统级基础包（首次装，之后跳过）。错误不再吞掉，便于定位。
+# 注意：除 Python 工具链外，还必须装 pywebview 的图形运行时依赖，
+# 否则 PyInstaller 打出来的包缺少 GTK/WebKit/GI 动态库，deb 偏小、
+# 安装后无法弹窗。这就是 v2.13.0 包从 52MB 掉到 16MB 的根因。
 apt-get install -y --no-install-recommends \
     python3 python3-venv python3-pip dpkg-dev binutils \
-    libpython3.9 ca-certificates curl
+    libpython3.9 ca-certificates curl \
+    libgtk-3-0 gir1.2-gtk-3.0 \
+    libwebkit2gtk-4.0-37 gir1.2-webkit2-4.0 \
+    gir1.2-soup-2.4 \
+    libgirepository-1.0-1 \
+    librsvg2-2 librsvg2-common \
+    libnotify4 zenity
 
-# 独立 venv 装 PyInstaller 及项目依赖（venv 存在则复用）
+# 独立 venv 装 PyInstaller 及项目依赖。
+# venv 存在也强制跑一次 pip install：pip 会跳过已满足的包（成本低），
+# 但能保证项目新增依赖时自动补齐，避免复用旧 venv 导致包缺模块。
 if [ ! -d "$VENV_IN" ]; then
-    echo "    -> 首次创建构建 venv 并安装依赖 ..."
+    echo "    -> 首次创建构建 venv ..."
     python3 -m venv "$VENV_IN"
     "$VENV_IN/bin/pip" install --upgrade pip >/dev/null 2>&1 || true
-    "$VENV_IN/bin/pip" install \
-        pyinstaller fastapi 'uvicorn[standard]' httpx pydantic pydantic-settings \
-        loguru python-multipart pycryptodome pywebview eval_type_backport
-else
-    echo "    -> 复用构建 venv $VENV_IN"
 fi
+echo "    -> 校验/补齐构建 venv 依赖 ..."
+"$VENV_IN/bin/pip" install \
+    pyinstaller fastapi 'uvicorn[standard]' httpx pydantic pydantic-settings \
+    loguru python-multipart pycryptodome pywebview eval_type_backport
 INNER
 
 # ---- 5. 同步源码进 chroot 并构建 ----
