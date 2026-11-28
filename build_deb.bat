@@ -5,6 +5,8 @@ set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 
 set "WIN_DRIVE=%ROOT:~0,1%"
+rem lowercase the drive letter (WSL mount is /mnt/d, Linux is case-sensitive)
+for %%L in (a b c d e f g h i j k l m n o p q r s t u v w x y z) do if /I "%WIN_DRIVE%"=="%%L" set "WIN_DRIVE=%%L"
 set "REL=%ROOT:~2%"
 set "REL=%REL:\=/%"
 set "WSL_DIR=/mnt/%WIN_DRIVE%%REL%"
