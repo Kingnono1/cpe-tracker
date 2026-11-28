@@ -53,6 +53,20 @@ else
     echo "[2/6] chroot 已存在，复用 $CHROOT"
 fi
 
+# 写死 chroot 的 apt 源：Debian 11 已 EOL，bullseye-security 已归档（404），
+# 只保留 main + updates，避免装依赖时拉 security 源报 404。
+echo "[2.5/6] 配置 chroot apt 源（国内镜像，剔除已归档的 security 源）..."
+sudo tee "$CHROOT/etc/apt/sources.list" > /dev/null <<EOF
+deb ${DEBIAN_APT_MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/debian} bullseye main
+deb ${DEBIAN_APT_MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/debian} bullseye-updates main
+EOF
+# pip 也走国内镜像
+sudo mkdir -p "$CHROOT/root/.pip"
+sudo tee "$CHROOT/root/.pip/pip.conf" > /dev/null <<'EOF'
+[global]
+index-url = https://pypi.tuna.tsinghua.edu.cn/simple
+EOF
+
 # ---- 3. 挂载 /proc /sys /dev ----
 echo "[3/6] 挂载 chroot 虚拟文件系统 ..."
 sudo mount -t proc proc "$CHROOT/proc" 2>/dev/null || true
@@ -70,10 +84,10 @@ VENV_IN=/opt/cpe-venv
 if [ "${SKIP_APT_UPDATE:-0}" != "1" ]; then
     apt-get update -y
 fi
-# 系统级基础包（首次装，之后跳过）
+# 系统级基础包（首次装，之后跳过）。错误不再吞掉，便于定位。
 apt-get install -y --no-install-recommends \
     python3 python3-venv python3-pip dpkg-dev binutils \
-    libpython3.9 ca-certificates curl >/dev/null 2>&1 || true
+    libpython3.9 ca-certificates curl
 
 # 独立 venv 装 PyInstaller 及项目依赖（venv 存在则复用）
 if [ ! -d "$VENV_IN" ]; then
