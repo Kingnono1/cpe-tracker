@@ -90,6 +90,34 @@ def test_csv_session_file_and_parse_roundtrip(tmp_path):
     assert parsed[0]["sinr"] == 18
 
 
+def test_csv_parse_column_alias_compat():
+    # 中文列名（经度/纬度）
+    cn = "时间,经度,纬度,RSRP,SINR\n2026-11-28T12:00:00,118.8183,31.8746,-85,18\n"
+    p = CSVRepository.parse(cn)
+    assert len(p) == 1
+    assert p[0]["lon"] == 118.8183
+    assert p[0]["lat"] == 31.8746
+    assert p[0]["rsrp"] == -85.0
+
+    # 短列名（lon/lat）+ 别名（cellid / frequency / accuracy）
+    short = "lon,lat,cellid,frequency,accuracy\n118.8183,31.8746,246,100,5\n"
+    p2 = CSVRepository.parse(short)
+    assert len(p2) == 1
+    assert p2[0]["pci"] == 246
+    assert p2[0]["freq"] == "100"
+    assert p2[0]["acc"] == 5.0
+
+    # 大小写不敏感（Longitude/Latitude）
+    mixed = "Longitude,Latitude,RSRP\n118.8183,31.8746,-85\n"
+    p3 = CSVRepository.parse(mixed)
+    assert len(p3) == 1
+    assert p3[0]["lon"] == 118.8183
+
+    # 完全不认识的列名 -> 返回空（不崩溃）
+    unknown = "foo,bar\n1,2\n"
+    assert CSVRepository.parse(unknown) == []
+
+
 def test_favorites_crud_and_note_update(tmp_path):
     repo = SQLiteRepository(tmp_path / "test.db")
 

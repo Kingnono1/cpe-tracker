@@ -78,11 +78,98 @@ class CSVRepository:
             logger.error(f"CSV 写入失败: {e}")
             return 0
 
+    # 列名别名表：把各种常见 CSV 列名归一化到标准字段名。
+    # 覆盖本软件导出的标准列名、其他路测/网优软件导出的 lon/lat、
+    # 中文「经度/纬度」、大小写差异等。键为归一化后的小写别名。
+    _COLUMN_ALIASES: dict[str, str] = {
+        # 经纬度（必填，缺失则整行跳过）
+        "longitude": "longitude",
+        "lon": "longitude",
+        "lng": "longitude",
+        "经度": "longitude",
+        "long": "longitude",
+        "latitude": "latitude",
+        "lat": "latitude",
+        "纬度": "latitude",
+        # 时间
+        "timestamp": "timestamp",
+        "time": "timestamp",
+        "时间": "timestamp",
+        "时间戳": "timestamp",
+        "datetime": "timestamp",
+        "date": "timestamp",
+        # 高度
+        "altitude": "altitude",
+        "alt": "altitude",
+        "高度": "altitude",
+        "海拔": "altitude",
+        # 小区参数
+        "pci": "pci",
+        "cellid": "pci",
+        "cell_id": "pci",
+        "小区id": "pci",
+        "freq": "freq",
+        "frequency": "freq",
+        "频点": "freq",
+        "频率": "freq",
+        "earfcn": "freq",
+        # 信号指标
+        "rsrp": "rsrp",
+        "sinr": "sinr",
+        "rsrq": "rsrq",
+        "rssi": "rssi",
+        # 精度
+        "accuracy_m": "accuracy_m",
+        "accuracy": "accuracy_m",
+        "精度": "accuracy_m",
+        # 会话/标记
+        "session_id": "session_id",
+        "sessionid": "session_id",
+        "会话id": "session_id",
+        "valid": "valid",
+        "gap": "gap",
+    }
+
+    @staticmethod
+    def _normalize_columns(row: dict[str, str | None]) -> dict[str, str | None]:
+        """把一行的列名归一化到标准字段名（大小写不敏感 + 别名映射）。
+
+        优先用原始列名（保留旧版兼容），找不到再用归一化别名匹配。
+        """
+        # 先按标准字段名直接命中（DictReader 的字段名是原始表头）
+        normalized: dict[str, str | None] = {}
+        alias_lookup: dict[str, str | None] = {}
+        for key, value in row.items():
+            if key is None:
+                continue
+            nk = key.strip().lower()
+            alias_lookup[nk] = value
+            # 原始列名直接保留，便于标准列名的精确匹配
+            normalized[key] = value
+
+        # 对每个标准字段，优先原始列名，再走别名归一化
+        result: dict[str, str | None] = {}
+        for field in (
+            "longitude", "latitude", "timestamp", "altitude", "pci", "freq",
+            "rsrp", "sinr", "rsrq", "rssi", "accuracy_m", "session_id",
+            "valid", "gap",
+        ):
+            if field in normalized:
+                result[field] = normalized[field]
+            else:
+                # 查找别名：遍历别名表，看该字段的哪些别名出现在表头里
+                for alias, target in CSVRepository._COLUMN_ALIASES.items():
+                    if target == field and alias in alias_lookup:
+                        result[field] = alias_lookup[alias]
+                        break
+        return result
+
     @staticmethod
     def parse(content: str) -> list[dict[str, object]]:
         """解析 CSV 文本为 wire 格式点列表（用于前端导入）。
 
-        兼容旧版导出的文件。缺列或脏值的行会被跳过而非整体失败。
+        兼容旧版导出的文件，同时支持常见列名变体（lon/lat、经度/纬度、
+        大小写差异等）。缺列或脏值的行会被跳过而非整体失败。
 
         Args:
             content: CSV 全文
@@ -93,14 +180,15 @@ class CSVRepository:
         out: list[dict[str, object]] = []
         reader = csv.DictReader(io.StringIO(content))
         for row in reader:
+            r = CSVRepository._normalize_columns(row)
             try:
-                lon = float(row["longitude"])
-                lat = float(row["latitude"])
+                lon = float(r["longitude"])
+                lat = float(r["latitude"])
             except (KeyError, TypeError, ValueError):
                 continue
 
-            def _num(key: str, r: dict[str, str] = row) -> float | None:
-                v = (r.get(key) or "").strip()
+            def _num(key: str, m: dict[str, str | None] = r) -> float | None:
+                v = (m.get(key) or "").strip()
                 try:
                     return float(v)
                 except ValueError:
@@ -108,20 +196,20 @@ class CSVRepository:
 
             out.append(
                 {
-                    "t": (row.get("timestamp") or "").strip(),
+                    "t": (r.get("timestamp") or "").strip(),
                     "lon": lon,
                     "lat": lat,
                     "alt": _num("altitude"),
                     "pci": int(p) if (p := _num("pci")) is not None else None,
-                    "freq": (row.get("freq") or "").strip() or None,
+                    "freq": (r.get("freq") or "").strip() or None,
                     "rsrp": _num("rsrp"),
                     "sinr": _num("sinr"),
                     "rsrq": _num("rsrq"),
                     "rssi": _num("rssi"),
                     "acc": _num("accuracy_m"),
-                    "valid": (row.get("valid") or "1").strip() not in ("0", "false", "False"),
-                    "gap": (row.get("gap") or "0").strip() in ("1", "true", "True"),
-                    "sid": (row.get("session_id") or "imported").strip() or "imported",
+                    "valid": (r.get("valid") or "1").strip() not in ("0", "false", "False"),
+                    "gap": (r.get("gap") or "0").strip() in ("1", "true", "True"),
+                    "sid": (r.get("session_id") or "imported").strip() or "imported",
                     "sn": "imported",
                     "crs": "wgs84",
                 }
