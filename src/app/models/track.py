@@ -13,9 +13,6 @@ from app.config import CRS
 # 从 "-97dBm" / "24 dB" 这类脏字符串里抠出数值
 _NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
 
-Longitude = Annotated[float, Field(ge=-180, le=180, description="经度")]
-Latitude = Annotated[float, Field(ge=-90, le=90, description="纬度")]
-
 
 def _coerce_number(v: Any) -> float | None:
     """把设备返回的带单位字符串强制转成数值。
@@ -45,8 +42,12 @@ class TrackPoint(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     timestamp: datetime = Field(description="采样时刻")
-    longitude: Longitude
-    latitude: Latitude
+    longitude: float | None = Field(
+        default=None, ge=-180, le=180, description="经度；无 GPS 定位时为 None"
+    )
+    latitude: float | None = Field(
+        default=None, ge=-90, le=90, description="纬度；无 GPS 定位时为 None"
+    )
     altitude: float | None = Field(default=None, description="海拔（米）")
     pci: int | None = Field(default=None, description="物理小区标识")
     freq: str | None = Field(default=None, description="频点/频段")
@@ -89,8 +90,8 @@ class TrackPoint(BaseModel):
         """
         return [
             self.timestamp.isoformat(timespec="seconds"),
-            f"{self.longitude:.7f}",
-            f"{self.latitude:.7f}",
+            f"{self.longitude:.7f}" if self.longitude is not None else "",
+            f"{self.latitude:.7f}" if self.latitude is not None else "",
             self.altitude if self.altitude is not None else "",
             self.pci if self.pci is not None else "",
             self.freq or "",
@@ -112,8 +113,8 @@ class TrackPoint(BaseModel):
         """
         return {
             "t": self.timestamp.isoformat(timespec="seconds"),
-            "lon": round(self.longitude, 7),
-            "lat": round(self.latitude, 7),
+            "lon": round(self.longitude, 7) if self.longitude is not None else None,
+            "lat": round(self.latitude, 7) if self.latitude is not None else None,
             "alt": self.altitude,
             "pci": self.pci,
             "freq": self.freq,

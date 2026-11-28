@@ -506,37 +506,47 @@ class CollectorService:
     async def _handle_point(self, point: TrackPoint) -> None:
         """处理一个采集点：坐标归一 -> 推送 -> 入队落盘。
 
+        无 GPS 的点（经纬度为 None）只记录信号指标，不做坐标转换与跳点
+        检查，也不更新跳点基线。
+
         Args:
             point: 原始采样点
         """
-        # 统一转换到配置的落库坐标系
-        if point.crs != self._s.store_crs:
-            lon, lat = convert(
-                point.longitude, point.latitude, src=point.crs.value, dst=self._s.store_crs.value
+        # 无坐标：仅记录信号，跳过坐标相关处理
+        has_coord = point.longitude is not None and point.latitude is not None
+
+        if has_coord:
+            # 统一转换到配置的落库坐标系
+            if point.crs != self._s.store_crs:
+                lon, lat = convert(
+                    point.longitude, point.latitude, src=point.crs.value, dst=self._s.store_crs.value
+                )
+                point = point.model_copy(
+                    update={"longitude": lon, "latitude": lat, "crs": CRS(self._s.store_crs)}
+                )
+
+            # GPS 跳点/时间断点检查。坏点保留但标记 valid=0，便于事后复盘。
+            check = check_point(
+                self._last_valid,
+                point,
+                max_speed_kmh=self._s.gps_max_speed_kmh,
+                margin_m=self._s.gps_jump_margin_m,
+                max_gap_sec=self._s.gps_max_gap_sec,
             )
             point = point.model_copy(
-                update={"longitude": lon, "latitude": lat, "crs": CRS(self._s.store_crs)}
+                update={
+                    "session_id": self._session_id,
+                    "valid": check.valid,
+                    "gap": check.gap,
+                }
             )
-
-        # GPS 跳点/时间断点检查。坏点保留但标记 valid=0，便于事后复盘。
-        check = check_point(
-            self._last_valid,
-            point,
-            max_speed_kmh=self._s.gps_max_speed_kmh,
-            margin_m=self._s.gps_jump_margin_m,
-            max_gap_sec=self._s.gps_max_gap_sec,
-        )
-        point = point.model_copy(
-            update={
-                "session_id": self._session_id,
-                "valid": check.valid,
-                "gap": check.gap,
-            }
-        )
-        if check.valid:
-            self._last_valid = point
-        elif check.reason:
-            logger.warning(f"丢弃/标记异常点：{check.reason}")
+            if check.valid:
+                self._last_valid = point
+            elif check.reason:
+                logger.warning(f"丢弃/标记异常点：{check.reason}")
+        else:
+            # 无坐标：直接标记为有效信号采样（坐标缺失不参与跳点判定）
+            point = point.model_copy(update={"session_id": self._session_id})
 
         self._total += 1
         self._session_points += 1

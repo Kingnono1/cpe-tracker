@@ -23,8 +23,8 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS cell_data (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp   TEXT    NOT NULL,
-    longitude   REAL    NOT NULL,
-    latitude    REAL    NOT NULL,
+    longitude   REAL,
+    latitude    REAL,
     altitude    REAL,
     pci         INTEGER,
     freq        TEXT,
@@ -100,7 +100,7 @@ class SQLiteRepository:
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
-        """兼容旧库：补齐后加的列。
+        """兼容旧库：补齐后加的列，并放宽 longitude/latitude 为可空。
 
         旧版表没有 crs/session_id 等列，直接插入会报 no such column，
         这里做无损升级。新增列都允许 NULL 或有默认值。
@@ -119,6 +119,53 @@ class SQLiteRepository:
             if name not in cols:
                 conn.execute(f"ALTER TABLE cell_data ADD COLUMN {name} {ddl}")
                 logger.info(f"已为旧库补充 {name} 列")
+
+        # 支持「无 GPS 只记信号」：longitude/latitude 需允许 NULL。
+        # SQLite 无法直接改列约束，检测到 NOT NULL 时重建表（保留数据）。
+        info = {row[1]: row for row in conn.execute("PRAGMA table_info(cell_data)")}
+        lon_col, lat_col = info.get("longitude"), info.get("latitude")
+        if lon_col is not None and lat_col is not None and (lon_col[3] == 1 or lat_col[3] == 1):
+            logger.info("检测到旧库 longitude/latitude 为 NOT NULL，重建表放宽为可空…")
+            conn.executescript(
+                """
+                ALTER TABLE cell_data RENAME TO cell_data_old;
+                CREATE TABLE cell_data (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp   TEXT    NOT NULL,
+                    longitude   REAL,
+                    latitude    REAL,
+                    altitude    REAL,
+                    pci         INTEGER,
+                    freq        TEXT,
+                    rsrp        REAL,
+                    sinr        REAL,
+                    rsrq        REAL,
+                    rssi        REAL,
+                    accuracy_m  REAL,
+                    valid       INTEGER DEFAULT 1,
+                    gap         INTEGER DEFAULT 0,
+                    session_id  TEXT    DEFAULT '',
+                    device_type TEXT,
+                    device_sn   TEXT,
+                    crs         TEXT    DEFAULT 'wgs84'
+                );
+                INSERT INTO cell_data
+                    (id, timestamp, longitude, latitude, altitude, pci, freq, rsrp, sinr,
+                     rsrq, rssi, accuracy_m, valid, gap, session_id, device_type, device_sn, crs)
+                SELECT id, timestamp, longitude, latitude, altitude, pci, freq, rsrp, sinr,
+                     rsrq, rssi, accuracy_m, valid, gap, session_id, device_type, device_sn, crs
+                FROM cell_data_old;
+                DROP TABLE cell_data_old;
+                """
+            )
+            conn.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS idx_cell_ts ON cell_data(timestamp);
+                CREATE INDEX IF NOT EXISTS idx_cell_sn ON cell_data(device_sn);
+                CREATE INDEX IF NOT EXISTS idx_cell_session ON cell_data(session_id, id);
+                """
+            )
+            logger.info("cell_data 表已重建，longitude/latitude 可空")
 
     def _conn(self) -> sqlite3.Connection:
         """获取当前线程的连接。"""

@@ -236,9 +236,16 @@
      ================================================================ */
   /**
    * 计算并缓存点在当前底图 CRS 下的世界坐标。
+   * 无坐标的点（lon/lat 为 null）标记 _noCoord，不参与投影与绘制。
    * @param {Object} p 轨迹点
    */
   MapEngine.prototype._projectPoint = function (p) {
+    if (p.lon == null || p.lat == null) {
+      p._noCoord = true;
+      p._wx = p._wy = null;
+      return;
+    }
+    p._noCoord = false;
     var ll = Coord.convert(p.lon, p.lat, p.crs || this.storeCrs, this.source.crs);
     var w = Coord.project(ll[0], ll[1]);
     p._wx = w[0];
@@ -271,7 +278,7 @@
     if (maxKeep && this.points.length > maxKeep) {
       this.points.splice(0, this.points.length - maxKeep);
     }
-    if (this.followLatest) {
+    if (this.followLatest && !p._noCoord) {
       this.cx = p._wx;
       this.cy = p._wy;
     }
@@ -692,6 +699,8 @@
     if (!a || !b) return true;
     if (a.valid === false || b.valid === false) return true;
     if (a.gap || b.gap) return true;
+    // 无坐标点不参与连线
+    if (a._noCoord || b._noCoord) return true;
 
     if (this.maxGapM > 0 && a.lon != null && b.lon != null) {
       var d = Coord.distanceM(a.lon, a.lat, b.lon, b.lat);
@@ -889,6 +898,7 @@
       var buckets = {};
       for (i = 0; i < pts.length; i++) {
         p = pts[i];
+        if (p._noCoord) continue;  // 无坐标点不画在地图上
         sx = p._wx * s + ox;
         sy = p._wy * s + oy;
         if (sx < -pad || sx > this.width + pad || sy < -pad || sy > this.height + pad) continue;
@@ -917,23 +927,25 @@
 
     // --- 最新点：静态高亮（不做持续动画，避免空闲时 60fps 全量重绘）
     var last = pts[pts.length - 1];
-    sx = last._wx * s + ox;
-    sy = last._wy * s + oy;
-    if (sx > -60 && sx < this.width + 60 && sy > -60 && sy < this.height + 60) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(sx, sy, 6, 0, 6.283185307179586);
-      ctx.fillStyle = '#2563eb';
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = '#fff';
-      ctx.stroke();
-      ctx.restore();
+    if (!last._noCoord) {
+      sx = last._wx * s + ox;
+      sy = last._wy * s + oy;
+      if (sx > -60 && sx < this.width + 60 && sy > -60 && sy < this.height + 60) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6, 0, 6.283185307179586);
+        ctx.fillStyle = '#2563eb';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+        ctx.restore();
+      }
     }
     this._pulsing = false;
 
     // --- 悬停点高亮
-    if (this._hover) {
+    if (this._hover && !this._hover._noCoord) {
       sx = this._hover._wx * s + ox;
       sy = this._hover._wy * s + oy;
       ctx.save();

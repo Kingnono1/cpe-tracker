@@ -551,6 +551,10 @@
               <input id="storagePath" placeholder="/mnt/data/cpe-logs 或 D:\CPE-Logs" autocomplete="off" spellcheck="false" />
             </label>
           </div>
+          <div class="log-modal-row">
+            <button class="btn" id="btnStorageBrowse" title="打开系统目录选择框">📁 浏览…</button>
+            <span class="log-modal-hint" id="storageBrowseHint"></span>
+          </div>
           <div class="log-modal-hint">
             保存后会先把当前日志库备份到新目录；重启软件后使用新目录。
             目标目录已有 syslog.db 时不会覆盖，会直接使用目标库。

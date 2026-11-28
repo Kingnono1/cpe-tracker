@@ -237,6 +237,29 @@ class DesktopApi:
         path = result if isinstance(result, str) else result[0]
         return {"ok": True, "path": path}
 
+    def choose_directory(self) -> dict[str, object]:
+        """弹出目录选择对话框，返回用户选择的目录路径。
+
+        用于「日志存储路径」等需要图形化选目录的场景。
+        桌面窗口用系统原生目录选择器；浏览器模式下该方法不可用，
+        前端会降级为手填路径输入框。
+        """
+        try:
+            import webview
+
+            window = webview.windows[0] if webview.windows else None
+            if window is None:
+                return {"ok": False, "error": "窗口尚未就绪"}
+            result = window.create_file_dialog(webview.FOLDER_DIALOG)
+        except Exception as exc:  # noqa: BLE001 - 对话框异常不能中断功能
+            logger.exception("打开目录选择对话框失败")
+            return {"ok": False, "error": str(exc)}
+
+        if not result:
+            return {"ok": True, "canceled": True}
+        path = result if isinstance(result, str) else result[0]
+        return {"ok": True, "path": path}
+
     def write_text(self, path: str, content: str) -> dict[str, object]:
         """把导出的文本写入用户选定的文件。"""
         try:

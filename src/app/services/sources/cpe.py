@@ -244,7 +244,8 @@ class CPESource(DataSource):
         """采集一个点。
 
         Returns:
-            采样点；GPS 尚未定位时返回 None。
+            采样点。无 GPS 定位时返回经纬度为 None、但带 LTE 信号指标的点；
+            只有会话失效/通信异常才返回 None 或抛 SourceError。
 
         Raises:
             SourceError: 会话失效或通信异常。
@@ -265,23 +266,38 @@ class CPESource(DataSource):
 
         self._check_stale(gps_js, lte_js)
 
+        d = lte_js.get("data") or {}
         gps_raw = (gps_js.get("data") or {}).get("GPS", "") or ""
         m = GPS_PATTERN.search(gps_raw)
+
+        # 无 GPS 定位：仍记录 LTE 信号指标，坐标置空。
+        # 设备连着但拿不到坐标，是最容易被误判成"程序坏了"的状态，必须让它可见。
         if not m:
-            # 设备连着但拿不到坐标，是最容易被误判成"程序坏了"的状态，必须让它可见。
-            # 首次与每 N 轮提示一次，避免 3 秒一条刷屏。
             self._no_fix_streak += 1
             if (
                 self._no_fix_streak == 1
                 or self._no_fix_streak % self._s.cpe_gps_notice_every == 0
             ):
-                lte = lte_js.get("data") or {}
                 logger.warning(
                     f"[cpegps] 设备未返回有效定位（GPS 字段={gps_raw!r}），"
-                    f"已连续 {self._no_fix_streak} 次。请确认 GPS 天线已接好并处于露天环境；"
-                    f"当前 LTE: RSRP={lte.get('RSRP') or 'N/A'} SINR={lte.get('SINR') or 'N/A'}"
+                    f"已连续 {self._no_fix_streak} 次，仅记录信号指标。"
+                    f"当前 LTE: RSRP={d.get('RSRP') or 'N/A'} SINR={d.get('SINR') or 'N/A'}"
                 )
-            return None
+            return TrackPoint(
+                timestamp=datetime.now(),
+                longitude=None,
+                latitude=None,
+                altitude=None,
+                pci=d.get("PCI"),
+                freq=d.get("FREQ"),
+                rsrp=d.get("RSRP"),
+                sinr=d.get("SINR"),
+                rsrq=d.get("RSRQ"),
+                rssi=d.get("RSSI"),
+                device_sn=self._sn,
+                device_type="CPE",
+                crs=CRS.WGS84,
+            )
 
         if self._no_fix_streak:
             logger.success(f"[cpegps] ✓ GPS 已定位（此前连续 {self._no_fix_streak} 次未定位）")
@@ -294,7 +310,6 @@ class CPESource(DataSource):
         if m.group("lat_dir") == "S":
             lat = -lat
 
-        d = lte_js.get("data") or {}
         return TrackPoint(
             timestamp=datetime.now(),
             longitude=lon,

@@ -859,6 +859,30 @@
     $('logStorageModal').hidden = true;
   }
 
+  function browseStorageDir() {
+    var api = window.pywebview && window.pywebview.api;
+    var hint = $('storageBrowseHint');
+    if (!api || !api.choose_directory) {
+      hint.textContent = '当前为浏览器模式，请手动输入目录路径';
+      return;
+    }
+    hint.textContent = '正在打开目录选择框…';
+    api.choose_directory().then(function (r) {
+      if (!r || r.canceled) {
+        hint.textContent = '';
+        return;
+      }
+      if (!r.ok) {
+        hint.textContent = '打开失败：' + (r.error || '未知错误');
+        return;
+      }
+      $('storagePath').value = r.path || '';
+      hint.textContent = '';
+    }).catch(function (e) {
+      hint.textContent = '打开失败：' + e.message;
+    });
+  }
+
   function saveStorage() {
     var path = ($('storagePath').value || '').trim();
     if (!path) {
@@ -1895,6 +1919,7 @@
     $('btnStorageClose').addEventListener('click', closeStorageModal);
     $('btnStorageCancel').addEventListener('click', closeStorageModal);
     $('btnStorageSave').addEventListener('click', saveStorage);
+    $('btnStorageBrowse').addEventListener('click', browseStorageDir);
     $('btnStorageReset').addEventListener('click', resetStorage);
     $('logLiveBind').addEventListener('change', function () {
       state.live.bindIp = this.value;

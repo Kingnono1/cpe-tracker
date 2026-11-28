@@ -97,8 +97,8 @@ def _csv_row(p: dict[str, object]) -> list[object]:
     """把 wire 字典按 CSV_HEADER 顺序转成一行。"""
     return [
         p.get("t", ""),
-        p.get("lon", ""),
-        p.get("lat", ""),
+        p.get("lon") if p.get("lon") is not None else "",
+        p.get("lat") if p.get("lat") is not None else "",
         p.get("alt") if p.get("alt") is not None else "",
         p.get("pci") if p.get("pci") is not None else "",
         p.get("freq") or "",

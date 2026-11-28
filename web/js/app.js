@@ -559,8 +559,9 @@
       renderSessionHint();
     }
     var valid = p.valid !== false;
-    if (valid) {
-      if (!p.gap && state.lastPt) {
+    var hasCoord = p.lon != null && p.lat != null;
+    if (valid && hasCoord) {
+      if (!p.gap && state.lastPt && state.lastPt.lon != null && state.lastPt.lat != null) {
         state.totalDist += Coord.distanceM(
           state.lastPt.lon, state.lastPt.lat, p.lon, p.lat);
       }
@@ -1020,6 +1021,7 @@
   }
 
   function kmlCoord(p) {
+    if (p.lon == null || p.lat == null) return null;
     var lon = Number(p.lon), lat = Number(p.lat), alt = Number(p.alt);
     if (!isFinite(lon) || !isFinite(lat)) return null;
     if (!isFinite(alt)) alt = 0;

@@ -137,3 +137,33 @@ def test_favorites_crud_and_note_update(tmp_path):
     assert asyncio.run(repo.delete_favorite(fav_id)) is False
     assert len(asyncio.run(repo.list_favorites())) == 1
 
+
+def test_no_gps_point_stores_signal_without_coord(tmp_path):
+    """无 GPS 的点：经纬度为空但信号指标正常落库、导出、推送。"""
+    repo = SQLiteRepository(tmp_path / "test.db")
+    p = TrackPoint(
+        timestamp=datetime(2026, 11, 22, 15, 0, 0),
+        longitude=None,
+        latitude=None,
+        rsrp=-91,
+        sinr=12,
+        pci=245,
+        session_id="s-nogps",
+    )
+    assert asyncio.run(repo.insert_many([p])) == 1
+
+    rows = asyncio.run(repo.all_for_session("s-nogps"))
+    assert len(rows) == 1
+    assert rows[0]["lon"] is None
+    assert rows[0]["lat"] is None
+    assert rows[0]["rsrp"] == -91
+    assert rows[0]["pci"] == 245
+
+    # wire 与 CSV 行都不应因空坐标而崩溃，且信号字段保留
+    wire = p.to_wire()
+    assert wire["lon"] is None and wire["lat"] is None
+    assert wire["rsrp"] == -91
+    row = p.to_csv_row()
+    assert row[1] == "" and row[2] == ""  # longitude/latitude 列为空串
+    assert row[6] == -91  # rsrp 保留
+
