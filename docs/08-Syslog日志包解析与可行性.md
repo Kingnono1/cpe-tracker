@@ -427,7 +427,7 @@ syslog_bookmark(
 
 ```bat
 cd cpe_tracker
-python scripts\analyze_syslog.py --input ..\syslog.tar.gz --out ..\_analysis\report
+python scripts\analyze_syslog.py --input ..\archive\syslog-analysis\syslog.tar.gz --out ..\archive\syslog-analysis\_analysis\report
 ```
 
 输出：
