@@ -39,6 +39,10 @@ class CPESource(DataSource):
         self._client: httpx.AsyncClient | None = None
         self._sn = "unknown_sn"
         self._no_fix_streak = 0  # GPS 连续未定位次数，用于对外提示
+        # 数据停滞检测：设备掉线/死机时常把最后一次成功响应缓存住，
+        # 每轮都吐完全相同的数据，落库就变成「同一坐标重复保存」。
+        self._last_fingerprint: str | None = None
+        self._stale_streak = 0
 
     @property
     def device_sn(self) -> str:
@@ -259,6 +263,8 @@ class CPESource(DataSource):
             self._get_json(self._s.cpe_lte_path),
         )
 
+        self._check_stale(gps_js, lte_js)
+
         gps_raw = (gps_js.get("data") or {}).get("GPS", "") or ""
         m = GPS_PATTERN.search(gps_raw)
         if not m:
@@ -310,3 +316,42 @@ class CPESource(DataSource):
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+        self._last_fingerprint = None
+        self._stale_streak = 0
+
+    def _check_stale(self, gps_js: dict, lte_js: dict) -> None:
+        """检测设备是否在反复吐同一份缓存数据。
+
+        设备掉线/固件卡死的典型表现：接口照常返回 200，但内容是最后一次
+        成功时的缓存，于是每轮采集都落库同一个坐标——路测图上什么都看不出，
+        导出 CSV 才发现全是重复旧数据。
+
+        判定依据是「GPS + LTE 两轮有效载荷逐字节相同」。正常设备即使静止，
+        RSRP/SINR 也会随无线环境抖动，连续 N 轮完全一致基本不可能是真实数据。
+
+        Args:
+            gps_js: GPS 接口响应
+            lte_js: LTE 接口响应
+
+        Raises:
+            SourceError: 连续 cpe_stale_rounds 轮数据完全不变，交给调度器自动重连。
+        """
+        fingerprint = repr(
+            (gps_js.get("data"), lte_js.get("data"))
+        )
+        if fingerprint == self._last_fingerprint:
+            self._stale_streak += 1
+        else:
+            self._stale_streak = 0
+            self._last_fingerprint = fingerprint
+
+        if self._stale_streak >= self._s.cpe_stale_rounds:
+            streak = self._stale_streak
+            self._stale_streak = 0
+            self._last_fingerprint = None
+            logger.error(
+                f"[cpestale] 连续 {streak} 轮返回完全相同的数据，判定设备连接停滞，触发重连"
+            )
+            raise SourceError(
+                f"设备连续 {streak} 次返回完全相同的数据（疑似掉线后缓存旧数据），自动重连"
+            )

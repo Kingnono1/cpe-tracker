@@ -1069,12 +1069,20 @@
     });
 
     function endPointer(e) {
+      var isClick = self._pointers.size === 1 && !self._moved &&
+        e.type === 'pointerup' && e.button === 0;
       self._pointers.delete(e.pointerId);
       if (self._pointers.size < 2) self._pinchDist = 0;
       if (self._pointers.size === 0) {
         self._dragging = false;
         self._last = null;
         cv.classList.remove('dragging');
+        if (isClick) {
+          var hit = self.hitTest(e.offsetX, e.offsetY);
+          if (hit) {
+            self._emit('pointclick', { point: hit, x: e.offsetX, y: e.offsetY });
+          }
+        }
         // 拖拽结束通知一次：面板上「当前中心」这类跟随视图的信息靠它刷新
         self._emit('move', self.getCenter());
       }

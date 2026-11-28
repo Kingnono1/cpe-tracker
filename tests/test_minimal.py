@@ -88,3 +88,52 @@ def test_csv_session_file_and_parse_roundtrip(tmp_path):
     assert parsed[0]["sid"] == "sess-1"
     assert parsed[0]["rsrp"] == -85
     assert parsed[0]["sinr"] == 18
+
+
+def test_favorites_crud_and_note_update(tmp_path):
+    repo = SQLiteRepository(tmp_path / "test.db")
+
+    created = asyncio.run(
+        repo.add_favorite(
+            {
+                "t": "2026-11-28T12:00:00",
+                "lon": 118.8183,
+                "lat": 31.8746,
+                "rsrp": -85,
+                "sinr": 18,
+                "pci": 246,
+                "dist_m": 123.4,
+                "note": "",
+            }
+        )
+    )
+    assert created["id"] is not None
+    assert created["lon"] == 118.8183
+    assert created["note"] == ""
+
+    fav_id = created["id"]
+
+    # 无 PCI 点也能收藏：pci/dist_m/note 可省略
+    created2 = asyncio.run(
+        repo.add_favorite({"t": None, "lon": 118.82, "lat": 31.88})
+    )
+    assert created2["pci"] is None
+    assert created2["dist_m"] is None
+
+    items = asyncio.run(repo.list_favorites())
+    # 倒序：后收藏的在前
+    assert items[0]["id"] == created2["id"]
+    assert len(items) == 2
+
+    # 更新备注
+    assert asyncio.run(repo.update_favorite_note(fav_id, "路口弱覆盖"))
+    items = asyncio.run(repo.list_favorites())
+    by_id = {it["id"]: it for it in items}
+    assert by_id[fav_id]["note"] == "路口弱覆盖"
+    assert by_id[created2["id"]]["note"] == ""
+
+    # 删除
+    assert asyncio.run(repo.delete_favorite(fav_id)) is True
+    assert asyncio.run(repo.delete_favorite(fav_id)) is False
+    assert len(asyncio.run(repo.list_favorites())) == 1
+

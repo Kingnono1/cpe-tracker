@@ -80,12 +80,13 @@
      ================================================================ */
   function $(id) { return document.getElementById(id); }
 
-  function postJson(url, body) {
-    return fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then(function (r) {
+  function requestJson(method, url, body) {
+    var opts = { method: method, headers: {} };
+    if (body !== undefined) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(url, opts).then(function (r) {
       // 后端用 detail 字段给出人话解释（如「密码长度不能超过 32」），别丢了
       return r.json().catch(function () { return null; }).then(function (d) {
         if (!r.ok) {
@@ -94,6 +95,10 @@
         return d;
       });
     });
+  }
+
+  function postJson(url, body) {
+    return requestJson('POST', url, body);
   }
 
   function getJson(url) {
@@ -106,6 +111,28 @@
 
   function fmtDist(m) {
     return m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m';
+  }
+
+  /** 当前输入的参考点（WGS84），输入不完整时返回 null。 */
+  function referencePoint() {
+    var lon = parseFloat($('sectorLon').value);
+    var lat = parseFloat($('sectorLat').value);
+    if (!isFinite(lon) || lon < -180 || lon > 180 ||
+        !isFinite(lat) || lat < -90 || lat > 90) return null;
+    return { lon: lon, lat: lat };
+  }
+
+  /** 轨迹点到参考点的球面直线距离；先把轨迹点统一转成 WGS84。 */
+  function distanceToReference(p) {
+    var ref = referencePoint();
+    if (!ref || p.lon == null || p.lat == null) return null;
+    var ll = Coord.convert(p.lon, p.lat, p.crs || state.storeCrs, 'wgs84');
+    return Coord.distanceM(ll[0], ll[1], ref.lon, ref.lat);
+  }
+
+  function pointInWgs84(p) {
+    var ll = Coord.convert(p.lon, p.lat, p.crs || state.storeCrs, 'wgs84');
+    return { lon: ll[0], lat: ll[1] };
   }
 
   function setActive(container, btn) {
@@ -124,6 +151,138 @@
   }
 
   /* ================================================================
+     输入历史：本地保存常用 IP、账号、经纬度等，空格 / ↓ 唤起
+     ================================================================ */
+  var INPUT_HISTORY_KEY = 'cpe_input_history_v1';
+  var inputHistory = {};
+  var historyDropdown = null;
+  var historyInput = null;
+  var historyIndex = -1;
+
+  function loadInputHistory() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(INPUT_HISTORY_KEY) || '{}');
+      if (saved && typeof saved === 'object') inputHistory = saved;
+    } catch (e) { inputHistory = {}; }
+  }
+
+  function saveInputHistory() {
+    try { localStorage.setItem(INPUT_HISTORY_KEY, JSON.stringify(inputHistory)); } catch (e) {}
+  }
+
+  function rememberInput(id) {
+    var el = $(id);
+    if (!el || !el.dataset.history) return;
+    var value = String(el.value || '').trim();
+    if (!value) return;
+    var key = el.dataset.history;
+    var values = Array.isArray(inputHistory[key]) ? inputHistory[key] : [];
+    values = values.filter(function (v) { return v !== value; });
+    values.unshift(value);
+    inputHistory[key] = values.slice(0, 8);
+    saveInputHistory();
+  }
+
+  function hideInputHistory() {
+    if (historyDropdown) historyDropdown.hidden = true;
+    historyInput = null;
+    historyIndex = -1;
+  }
+
+  function ensureHistoryDropdown() {
+    if (historyDropdown) return historyDropdown;
+    historyDropdown = document.createElement('div');
+    historyDropdown.className = 'history-dropdown';
+    historyDropdown.hidden = true;
+    document.body.appendChild(historyDropdown);
+    return historyDropdown;
+  }
+
+  function positionHistoryDropdown(input) {
+    var dd = ensureHistoryDropdown();
+    var r = input.getBoundingClientRect();
+    dd.style.width = Math.max(180, r.width) + 'px';
+    dd.hidden = false;
+    var left = Math.min(r.left, window.innerWidth - dd.offsetWidth - 8);
+    var top = r.bottom + 4;
+    if (top + dd.offsetHeight > window.innerHeight - 8) {
+      top = Math.max(8, r.top - dd.offsetHeight - 4);
+    }
+    dd.style.left = Math.max(8, left) + 'px';
+    dd.style.top = top + 'px';
+  }
+
+  function chooseHistoryValue(input, value) {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    hideInputHistory();
+    input.focus();
+  }
+
+  function showInputHistory(input) {
+    var values = inputHistory[input.dataset.history] || [];
+    if (!values.length) {
+      toast('这个输入框还没有历史记录；成功使用后会自动登记');
+      return;
+    }
+    var dd = ensureHistoryDropdown();
+    dd.innerHTML = '';
+    historyInput = input;
+    historyIndex = 0;
+    values.forEach(function (value, index) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'history-item' + (index === 0 ? ' active' : '');
+      b.textContent = value;
+      b.title = value;
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () { chooseHistoryValue(input, value); });
+      dd.appendChild(b);
+    });
+    positionHistoryDropdown(input);
+  }
+
+  function moveHistorySelection(delta) {
+    if (!historyDropdown || historyDropdown.hidden) return;
+    var items = historyDropdown.querySelectorAll('.history-item');
+    if (!items.length) return;
+    historyIndex = (historyIndex + delta + items.length) % items.length;
+    for (var i = 0; i < items.length; i++) {
+      items[i].classList.toggle('active', i === historyIndex);
+    }
+    items[historyIndex].scrollIntoView({ block: 'nearest' });
+  }
+
+  function bindInputHistory() {
+    loadInputHistory();
+    var inputs = document.querySelectorAll('[data-history]');
+    for (var i = 0; i < inputs.length; i++) {
+      inputs[i].addEventListener('keydown', function (e) {
+        var open = historyDropdown && !historyDropdown.hidden && historyInput === this;
+        if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          moveHistorySelection(e.key === 'ArrowDown' ? 1 : -1);
+        } else if (open && e.key === 'Enter') {
+          e.preventDefault();
+          var active = historyDropdown.querySelector('.history-item.active');
+          if (active) chooseHistoryValue(this, active.textContent);
+        } else if (e.key === 'Escape') {
+          hideInputHistory();
+        } else if (!open && (e.key === ' ' || e.key === 'ArrowDown')) {
+          e.preventDefault();
+          showInputHistory(this);
+        }
+      });
+      inputs[i].addEventListener('blur', function () {
+        setTimeout(function () {
+          if (document.activeElement !== historyInput) hideInputHistory();
+        }, 120);
+      });
+    }
+    window.addEventListener('resize', hideInputHistory);
+  }
+
+  /* ================================================================
      着色：按指标与门限分档取色
      ================================================================ */
   function bucketIndex(val, th) {
@@ -136,6 +295,7 @@
 
   function colorOf(p, mode) {
     if (p.valid === false) return UNKNOWN_COLOR;
+    if (mode === 'pci') return p.pci == null ? UNKNOWN_COLOR : PASS_COLOR;
     if (mode === 'status') {
       if (p.rsrp == null && p.sinr == null) return UNKNOWN_COLOR;
       if ((p.rsrp != null && p.rsrp < state.passRsrpMin) ||
@@ -152,6 +312,10 @@
 
   /** 线段颜色取两端点中较差的一个，避免坏点被前一个点“覆盖”成绿色。 */
   function segmentColorOf(a, b, mode) {
+    if (mode === 'pci') {
+      return (a.pci == null || b.pci == null || a.valid === false || b.valid === false)
+        ? UNKNOWN_COLOR : PASS_COLOR;
+    }
     if (mode === 'status') {
       var ca = colorOf(a, mode), cb = colorOf(b, mode);
       if (ca === FAIL_COLOR || cb === FAIL_COLOR) return FAIL_COLOR;
@@ -171,6 +335,15 @@
   }
 
   function buildLegend(mode) {
+    if (mode === 'pci') {
+      $('legendBody').innerHTML =
+        '<div class="legend-row"><span class="swatch" style="background:' + PASS_COLOR +
+        '"></span><span>已接入小区</span><span class="val">PCI 有数值</span></div>' +
+        '<div class="legend-row"><span class="swatch" style="background:' + UNKNOWN_COLOR +
+        '"></span><span>未接入 / 无 PCI</span></div>';
+      $('legendTitle').textContent = '图例 · PCI 接入状态';
+      return;
+    }
     if (mode === 'status') {
       var rows = [
         [PASS_COLOR, '通过', '≥ ' + state.passRsrpMin + ' dBm · ≥ ' + state.passSinrMin + ' dB', ''],
@@ -837,6 +1010,7 @@
   }
 
   function kmlLegend(mode) {
+    if (mode === 'pci') return 'PCI 接入状态：绿色为已接入小区，灰色为未接入或无 PCI。';
     if (mode === 'status') {
       return '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin
         + ' dB；不通过：其余；灰色为无数据。';
@@ -1063,6 +1237,14 @@
 
     if (opts.center || !sectorBaseVisible(sec)) {
       engine.setCenter(sec.lon, sec.lat);
+    }
+
+    if (opts.notify) {
+      rememberInput('sectorLon');
+      rememberInput('sectorLat');
+      rememberInput('sectorAzimuth');
+      rememberInput('sectorAngle');
+      rememberInput('sectorRadius');
     }
 
     hint.className = 'hint ok';
@@ -1302,6 +1484,18 @@
       applyMapSource(s);
     });
 
+    // 轨迹点收藏弹窗
+    $('btnFavoriteSave').addEventListener('click', saveFavorite);
+    $('btnFavoriteDelete').addEventListener('click', deleteFavorite);
+    $('btnFavoriteClose').addEventListener('click', closeFavoriteModal);
+    $('btnFavoriteCancel').addEventListener('click', closeFavoriteModal);
+    $('favoriteModal').addEventListener('click', function (e) {
+      if (e.target === this) closeFavoriteModal();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !$('favoriteModal').hidden) closeFavoriteModal();
+    });
+
     // 告警条关闭
     $('alertClose').addEventListener('click', function () {
       hideAlert(); state.weakActive = false;
@@ -1441,6 +1635,8 @@
         setCpeHint(r.message, r.ok ? 'ok' : 'err');
         toast(r.message, r.ok ? 'ok' : 'err');
         if (r.ok) {
+          rememberInput('cpeHost');
+          rememberInput('cpeUser');
           $('cpePass').value = '';
           $('cpePass').placeholder = '已存密码（留空沿用）';
           if (connect) syncSourceSeg('cpe');
@@ -1459,6 +1655,148 @@
   }
 
   /* ================================================================
+     轨迹点收藏：保存采样信息、参考点距离与用户备注
+     ================================================================ */
+  var favoriteItems = [];
+  var favoriteDraft = null;
+  var favoriteEditingId = null;
+
+  function favoriteDetailText(f) {
+    return '时间：' + (f.t || '—') +
+      '\n坐标：' + Number(f.lat).toFixed(7) + ', ' + Number(f.lon).toFixed(7) + '（WGS84）' +
+      '\nRSRP：' + (f.rsrp == null ? '—' : f.rsrp + ' dBm') +
+      '    SINR：' + (f.sinr == null ? '—' : f.sinr + ' dB') +
+      '\nPCI：' + (f.pci == null ? '未接入 / 无数据' : f.pci) +
+      '    距参考点：' + (f.dist_m == null ? '未设置参考点' : fmtDist(f.dist_m));
+  }
+
+  function openFavoriteModal(data, editingId) {
+    favoriteDraft = data;
+    favoriteEditingId = editingId == null ? null : editingId;
+    $('favoriteModalTitle').textContent = favoriteEditingId ? '编辑收藏备注' : '收藏轨迹点';
+    $('favoriteDetail').textContent = favoriteDetailText(data);
+    $('favoriteNote').value = data.note || '';
+    $('btnFavoriteSave').textContent = favoriteEditingId ? '保存备注' : '保存收藏';
+    $('btnFavoriteDelete').hidden = !favoriteEditingId;
+    $('favoriteModal').hidden = false;
+    setTimeout(function () { $('favoriteNote').focus(); }, 30);
+  }
+
+  function openPointFavorite(p) {
+    var ll = pointInWgs84(p);
+    openFavoriteModal({
+      t: p.t || null,
+      lon: ll.lon,
+      lat: ll.lat,
+      rsrp: p.rsrp == null ? null : p.rsrp,
+      sinr: p.sinr == null ? null : p.sinr,
+      pci: p.pci == null ? null : p.pci,
+      dist_m: distanceToReference(p),
+      note: ''
+    }, null);
+  }
+
+  function closeFavoriteModal() {
+    $('favoriteModal').hidden = true;
+    favoriteDraft = null;
+    favoriteEditingId = null;
+  }
+
+  function renderFavorites() {
+    var list = $('favoriteList');
+    list.innerHTML = '';
+    $('favoriteCount').textContent = favoriteItems.length;
+    if (!favoriteItems.length) {
+      var empty = document.createElement('div');
+      empty.className = 'favorite-empty';
+      empty.textContent = '暂无收藏';
+      list.appendChild(empty);
+      return;
+    }
+    favoriteItems.forEach(function (f) {
+      var item = document.createElement('div');
+      item.className = 'favorite-item';
+      item.tabIndex = 0;
+      item.setAttribute('role', 'button');
+      item.title = '查看并编辑备注；坐标 ' + f.lon + ', ' + f.lat;
+
+      var title = document.createElement('div');
+      title.className = 'favorite-item-title';
+      title.textContent = (f.t ? fmtTickTime(f.t) : f.created_at) + ' · PCI ' +
+        (f.pci == null ? '—' : f.pci);
+      item.appendChild(title);
+
+      var meta = document.createElement('div');
+      meta.className = 'favorite-item-meta';
+      meta.textContent = 'RSRP ' + (f.rsrp == null ? '—' : f.rsrp) +
+        ' · SINR ' + (f.sinr == null ? '—' : f.sinr) +
+        (f.dist_m == null ? '' : ' · ' + fmtDist(f.dist_m));
+      item.appendChild(meta);
+
+      if (f.note) {
+        var note = document.createElement('div');
+        note.className = 'favorite-item-note';
+        note.textContent = f.note;
+        item.appendChild(note);
+      }
+      function edit() { openFavoriteModal(f, f.id); }
+      item.addEventListener('click', edit);
+      item.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(); }
+      });
+      list.appendChild(item);
+    });
+  }
+
+  function loadFavorites() {
+    return requestJson('GET', BASE + '/favorites')
+      .then(function (d) {
+        favoriteItems = (d && d.items) || [];
+        renderFavorites();
+      })
+      .catch(function () { /* 后端未就绪时保留当前列表 */ });
+  }
+
+  async function saveFavorite() {
+    if (!favoriteDraft) return;
+    var btn = $('btnFavoriteSave');
+    var wasEditing = !!favoriteEditingId;
+    btn.disabled = true;
+    try {
+      var note = $('favoriteNote').value || '';
+      if (wasEditing) {
+        await requestJson('PATCH', BASE + '/favorites/' + favoriteEditingId, { note: note });
+      } else {
+        var body = Object.assign({}, favoriteDraft, { note: note });
+        await postJson(BASE + '/favorites', body);
+      }
+      closeFavoriteModal();
+      await loadFavorites();
+      toast(wasEditing ? '备注已保存' : '轨迹点已收藏', 'ok');
+    } catch (e) {
+      toast((e && e.message) || '收藏保存失败', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteFavorite() {
+    if (!favoriteEditingId) return;
+    var btn = $('btnFavoriteDelete');
+    btn.disabled = true;
+    try {
+      await requestJson('DELETE', BASE + '/favorites/' + favoriteEditingId);
+      closeFavoriteModal();
+      await loadFavorites();
+      toast('收藏已删除', 'ok');
+    } catch (e) {
+      toast((e && e.message) || '删除失败', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /* ================================================================
      引擎事件
      ================================================================ */
   function bindEngine() {
@@ -1466,18 +1804,23 @@
       var tip = $('tooltip');
       if (!e) { tip.style.display = 'none'; return; }
       var p = e.point;
+      var dist = distanceToReference(p);
       tip.innerHTML =
         '<b>坐标</b> ' + p.lat.toFixed(5) + ', ' + p.lon.toFixed(5) + '<br>' +
         '<span class="sig">RSRP</span> ' + (p.rsrp == null ? '—' : p.rsrp + ' dBm') +
         ' &nbsp; <span class="sig">SINR</span> ' + (p.sinr == null ? '—' : p.sinr + ' dB') + '<br>' +
         '<span class="sig">PCI</span> ' + (p.pci == null ? '—' : p.pci) +
-        ' &nbsp; <span class="sig">CRS</span> ' + (p.crs || 'wgs84') +
-        (p.t ? '<br>' + p.t : '');
+        ' &nbsp; <span class="sig">距参考点</span> ' +
+        (dist == null ? '请先输入有效经纬度' : fmtDist(dist)) + '<br>' +
+        '<span class="sig">CRS</span> ' + (p.crs || 'wgs84') +
+        (p.t ? ' &nbsp; ' + p.t : '') +
+        '<br>单击此点可收藏并写备注';
       tip.style.display = 'block';
       tip.style.left = (e.x + 14) + 'px';
       tip.style.top = (e.y + 14) + 'px';
     });
 
+    engine.on('pointclick', function (e) { openPointFavorite(e.point); });
     engine.on('followchange', function (on) { updateFollowBtn(on); });
     engine.on('tileerror', function () {
       toast('底图加载失败较多，建议切换底图源或检查网络', '');
@@ -1537,6 +1880,7 @@
     engine.showGridOverlay = true; // 瓦片底图之上叠一层淡网格，离线也读得出坐标
     bindEngine();
     bindUI();
+    bindInputHistory();
     document.addEventListener('keydown', function (e) {
       if (!e.ctrlKey && !e.metaKey) return;
       if (e.key === '1') { e.preventDefault(); switchWorkspace('map'); }
@@ -1562,6 +1906,7 @@
 
     loadSession().then(backfillHistory).catch(function () { backfillHistory(); });
     loadCpeConfig();
+    loadFavorites();
     connect();
 
     var initial = '';

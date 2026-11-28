@@ -136,6 +136,38 @@ class HistoryResponse(BaseModel):
     points: list[dict[str, Any]]
 
 
+class FavoriteCreateRequest(BaseModel):
+    """收藏一个轨迹点；经纬度统一使用 WGS84。"""
+
+    t: str | None = Field(default=None, description="采样时间")
+    lon: float = Field(ge=-180, le=180, description="经度")
+    lat: float = Field(ge=-90, le=90, description="纬度")
+    rsrp: float | None = None
+    sinr: float | None = None
+    pci: int | None = None
+    dist_m: float | None = Field(default=None, ge=0, description="到参考点的直线距离（米）")
+    note: str = Field(default="", max_length=1000, description="用户备注")
+
+
+class FavoriteNoteRequest(BaseModel):
+    """更新收藏备注。"""
+
+    note: str = Field(default="", max_length=1000)
+
+
+class FavoriteInfo(FavoriteCreateRequest):
+    """一条已持久化的轨迹点收藏。"""
+
+    id: int
+    created_at: str
+
+
+class FavoriteListResponse(BaseModel):
+    """收藏列表。"""
+
+    items: list[FavoriteInfo]
+
+
 class HealthResponse(BaseModel):
     """健康检查。"""
 

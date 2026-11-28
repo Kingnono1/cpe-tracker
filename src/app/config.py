@@ -125,6 +125,14 @@ class Settings(BaseSettings):
     cpe_gps_notice_every: int = Field(
         default=20, ge=1, description="GPS 持续未定位时每多少次采集提示一次，避免刷屏"
     )
+    cpe_stale_rounds: int = Field(
+        default=10,
+        ge=3,
+        description=(
+            "判定设备数据停滞的连续相同轮数：设备掉线/死机时常缓存最后一次数据，"
+            "每轮都返回完全相同的 GPS+LTE，连续 N 轮不变即判定停滞并自动重连"
+        ),
+    )
 
     # ------------------------------------------------------------------
     # 采集

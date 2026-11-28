@@ -255,9 +255,9 @@ class CollectorService:
         self._healthy = False
         if kind is not SourceType.AUTO:
             self._effective = kind
-        # 空闲时切数据源只换连接参数，不凭空生成一个路测会话
-        if self._session_active:
-            self._rotate_session(f"切换数据源 {kind.value}")
+        # 切数据源保留当前路测会话：已采集的点仍属于本次路测，导出不归零。
+        # 只重置跳点基线，避免新设备的第一个点和旧设备末点做速度校验被误标。
+        self._last_valid = None
         self._interval_changed.set()  # 打断当前休眠，立即重连
         await self._bc.send_status(self.status().model_dump(mode="json"))
 
@@ -297,8 +297,9 @@ class CollectorService:
             self._source = None
         self._healthy = False
         self._last_error = None
-        if self._session_active:
-            self._rotate_session(f"CPE {host}")
+        # 连接设备不新开路测会话：否则已采集的点留在旧会话里，
+        # 导出 CSV/KML 时看起来就像「数据归零」。
+        self._last_valid = None
         self._interval_changed.set()
         await self._bc.send_status(self.status().model_dump(mode="json"))
 

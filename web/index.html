@@ -7,7 +7,7 @@
   <title>CPE 实时路测轨迹追踪系统 v2.12</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261128d" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128e" />
 </head>
 
 <body>
@@ -120,28 +120,30 @@
 
           <!-- 以经纬度为基点，按朝向角 + 夹角 + 辐射距离绘制扇区 -->
           <div class="field sector-form" id="sectorForm">
-            <label>辐射扇区 <span class="tag-new">NEW</span></label>
+            <label>参考点 / 辐射扇区 <span class="tag-new">NEW</span></label>
             <div class="row">
               <input type="number" id="sectorLon" placeholder="经度" step="0.000001"
-                autocomplete="off" spellcheck="false" />
+                autocomplete="off" spellcheck="false" data-history="sector-lon"
+                title="参考点经度；聚焦后按空格可选择历史记录" />
               <input type="number" id="sectorLat" placeholder="纬度" step="0.000001"
-                autocomplete="off" spellcheck="false" />
+                autocomplete="off" spellcheck="false" data-history="sector-lat"
+                title="参考点纬度；聚焦后按空格可选择历史记录" />
             </div>
             <div class="row">
               <input type="number" id="sectorAzimuth" placeholder="朝向角 °" step="1"
-                min="0" max="360" title="正北为 0°，顺时针增大" />
+                min="0" max="360" title="正北为 0°，顺时针增大" data-history="sector-azimuth" />
               <input type="number" id="sectorAngle" placeholder="夹角 °" step="1"
-                min="0" max="360" title="两条边界射线之间的张角" />
+                min="0" max="360" title="两条边界射线之间的张角" data-history="sector-angle" />
             </div>
             <div class="row">
               <input type="number" id="sectorRadius" placeholder="辐射距离 (m)"
-                step="1" min="1" title="外弧半径，单位米" />
+                step="1" min="1" title="外弧半径，单位米" data-history="sector-radius" />
             </div>
             <div class="row">
               <button class="btn primary" id="btnSectorApply" title="按输入参数绘制扇区">绘制</button>
               <button class="btn fixed" id="btnSectorClear" title="清除扇区">清除</button>
             </div>
-            <div class="hint" id="sectorHint">基点默认取地图中心，可手动修改</div>
+            <div class="hint" id="sectorHint">经纬度为距离参考点；悬停轨迹点可查看直线距离</div>
           </div>
 
         </div>
@@ -173,15 +175,17 @@
           <!-- 现场换设备 / 换网段时直接在这里改，不用再动 .env -->
           <div class="field cpe-form" id="cpeForm">
             <label>CPE 连接 <span class="tag-new">NEW</span></label>
-            <input type="text" id="cpeHost" placeholder="设备 IP，如 192.168.8.1" autocomplete="off" spellcheck="false" />
-            <input type="text" id="cpeUser" placeholder="登录账号" autocomplete="off" spellcheck="false" />
+            <input type="text" id="cpeHost" placeholder="设备 IP，如 192.168.8.1" autocomplete="off"
+              spellcheck="false" data-history="cpe-host" title="聚焦后按空格可选择历史记录" />
+            <input type="text" id="cpeUser" placeholder="登录账号" autocomplete="off"
+              spellcheck="false" data-history="cpe-user" title="聚焦后按空格可选择历史记录" />
             <input type="password" id="cpePass" placeholder="登录密码（填明文）" autocomplete="new-password" />
             <div class="row">
               <button class="btn" id="btnCpeConnect" title="保存参数并连接该设备">🔌 连接设备</button>
               <button class="btn fixed" id="btnCpeTest" title="只验证能否登录，不切换数据源">🩺 测试</button>
             </div>
             <div class="hint" id="cpeHint">正在读取配置…</div>
-            <div class="note">密码填设备网页登录的<b>明文</b>，后端自动加密保存</div>
+            <div class="note">IP、账号和经纬度聚焦后按<b>空格</b>可选历史；密码由后端加密记忆</div>
           </div>
 
           <div class="field">
@@ -190,6 +194,7 @@
               <button data-mode="status" class="active">通过/不通过</button>
               <button data-mode="rsrp">RSRP</button>
               <button data-mode="sinr">SINR</button>
+              <button data-mode="pci">PCI</button>
             </div>
           </div>
 
@@ -234,6 +239,14 @@
               <button class="btn danger fixed" id="btnClear" title="清空画布上的轨迹">🗑</button>
             </div>
             <input type="file" id="csvFile" accept=".csv" />
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="field favorites-field">
+            <label>收藏点 <span class="favorite-count" id="favoriteCount">0</span></label>
+            <div class="hint">单击地图上的轨迹点即可收藏并写备注</div>
+            <div class="favorite-list" id="favoriteList"></div>
           </div>
 
         </div>
@@ -291,6 +304,26 @@
     </div>
 
     <div class="tip" id="tooltip"></div>
+
+    <div class="favorite-modal" id="favoriteModal" hidden>
+      <div class="favorite-card" role="dialog" aria-modal="true" aria-labelledby="favoriteModalTitle">
+        <div class="favorite-modal-head">
+          <span id="favoriteModalTitle">收藏轨迹点</span>
+          <button class="btn icon" id="btnFavoriteClose" title="关闭">×</button>
+        </div>
+        <div class="favorite-detail" id="favoriteDetail"></div>
+        <label class="favorite-note-label" for="favoriteNote">备注</label>
+        <textarea id="favoriteNote" rows="4" maxlength="1000"
+          placeholder="例如：路口弱覆盖，需复测；已收藏点的采样信息和距离会一并保存"></textarea>
+        <div class="favorite-modal-actions">
+          <button class="btn danger" id="btnFavoriteDelete" hidden>删除收藏</button>
+          <span class="favorite-modal-spacer"></span>
+          <button class="btn" id="btnFavoriteCancel">取消</button>
+          <button class="btn primary" id="btnFavoriteSave">保存收藏</button>
+        </div>
+      </div>
+    </div>
+
     <div class="toasts" id="toasts"></div>
   </div>
 
@@ -533,9 +566,9 @@
     </div>
   </section>
 
-  <script src="/static/js/coord.js?v=20261128d"></script>
-  <script src="/static/js/map-engine.js?v=20261128d"></script>
-  <script src="/static/js/app.js?v=20261128d"></script>
+  <script src="/static/js/coord.js?v=20261128e"></script>
+  <script src="/static/js/map-engine.js?v=20261128e"></script>
+  <script src="/static/js/app.js?v=20261128e"></script>
 </body>
 
 </html>

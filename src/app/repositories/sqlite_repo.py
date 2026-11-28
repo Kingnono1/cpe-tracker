@@ -43,6 +43,19 @@ CREATE TABLE IF NOT EXISTS cell_data (
 CREATE INDEX IF NOT EXISTS idx_cell_ts ON cell_data(timestamp);
 CREATE INDEX IF NOT EXISTS idx_cell_sn ON cell_data(device_sn);
 CREATE INDEX IF NOT EXISTS idx_cell_session ON cell_data(session_id, id);
+
+CREATE TABLE IF NOT EXISTS favorites (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT    NOT NULL,
+    t           TEXT,
+    lon         REAL    NOT NULL,
+    lat         REAL    NOT NULL,
+    rsrp        REAL,
+    sinr        REAL,
+    pci         INTEGER,
+    dist_m      REAL,
+    note        TEXT    DEFAULT ''
+);
 """
 
 _INSERT = """
@@ -310,6 +323,99 @@ class SQLiteRepository:
             return await asyncio.to_thread(self._count_sync)
         except Exception:  # noqa: BLE001
             return 0
+
+    # ------------------------------------------------------------------
+    # 轨迹点收藏
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _favorite_dict(row: tuple[Any, ...]) -> dict[str, Any]:
+        """把 favorites 表的一行转成 API/前端共用的字典。"""
+        return {
+            "id": row[0],
+            "created_at": row[1],
+            "t": row[2],
+            "lon": row[3],
+            "lat": row[4],
+            "rsrp": row[5],
+            "sinr": row[6],
+            "pci": row[7],
+            "dist_m": row[8],
+            "note": row[9] or "",
+        }
+
+    def _add_favorite_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        """同步新增收藏并返回完整记录。"""
+        created_at = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute(
+                """
+                INSERT INTO favorites
+                    (created_at, t, lon, lat, rsrp, sinr, pci, dist_m, note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    created_at,
+                    data.get("t"),
+                    data["lon"],
+                    data["lat"],
+                    data.get("rsrp"),
+                    data.get("sinr"),
+                    data.get("pci"),
+                    data.get("dist_m"),
+                    data.get("note") or "",
+                ),
+            )
+            row = conn.execute(
+                "SELECT id, created_at, t, lon, lat, rsrp, sinr, pci, dist_m, note"
+                " FROM favorites WHERE id = ?",
+                (cur.lastrowid,),
+            ).fetchone()
+            conn.commit()
+        return self._favorite_dict(row)
+
+    async def add_favorite(self, data: dict[str, Any]) -> dict[str, Any]:
+        """持久化一个轨迹点收藏。"""
+        return await asyncio.to_thread(self._add_favorite_sync, data)
+
+    def _list_favorites_sync(self) -> list[dict[str, Any]]:
+        """同步读取收藏，按收藏时间倒序。"""
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT id, created_at, t, lon, lat, rsrp, sinr, pci, dist_m, note"
+                " FROM favorites ORDER BY id DESC"
+            ).fetchall()
+        return [self._favorite_dict(row) for row in rows]
+
+    async def list_favorites(self) -> list[dict[str, Any]]:
+        """读取全部轨迹点收藏。"""
+        return await asyncio.to_thread(self._list_favorites_sync)
+
+    def _update_favorite_note_sync(self, favorite_id: int, note: str) -> bool:
+        """同步更新备注，返回是否命中记录。"""
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute(
+                "UPDATE favorites SET note = ? WHERE id = ?", (note, favorite_id)
+            )
+            conn.commit()
+        return cur.rowcount > 0
+
+    async def update_favorite_note(self, favorite_id: int, note: str) -> bool:
+        """更新收藏备注。"""
+        return await asyncio.to_thread(self._update_favorite_note_sync, favorite_id, note)
+
+    def _delete_favorite_sync(self, favorite_id: int) -> bool:
+        """同步删除收藏，返回是否命中记录。"""
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute("DELETE FROM favorites WHERE id = ?", (favorite_id,))
+            conn.commit()
+        return cur.rowcount > 0
+
+    async def delete_favorite(self, favorite_id: int) -> bool:
+        """删除一个轨迹点收藏。"""
+        return await asyncio.to_thread(self._delete_favorite_sync, favorite_id)
 
     def close(self) -> None:
         """关闭当前线程的连接。"""
