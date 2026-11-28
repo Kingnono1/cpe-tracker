@@ -276,6 +276,11 @@
           showInputHistory(this);
         }
       });
+      // 聚焦时有历史就自动展开，让「记忆」一目了然，不依赖用户记得按空格/↓
+      inputs[i].addEventListener('focus', function () {
+        var values = inputHistory[this.dataset.history] || [];
+        if (values.length) showInputHistory(this);
+      });
       inputs[i].addEventListener('blur', function () {
         setTimeout(function () {
           if (document.activeElement !== historyInput) hideInputHistory();
@@ -1215,13 +1220,34 @@
     return p[0] >= 0 && p[0] <= engine.width && p[1] >= 0 && p[1] <= engine.height;
   }
 
-  /** 把扇区五个输入值登记到输入历史（空格/↓ 可唤起复用）。 */
+  /** 把扇区五个输入值登记到输入历史（空格/↓ 或聚焦可唤起复用）。 */
   function rememberSectorInputs() {
     rememberInput('sectorLon');
     rememberInput('sectorLat');
     rememberInput('sectorAzimuth');
     rememberInput('sectorAngle');
     rememberInput('sectorRadius');
+  }
+
+  /**
+   * 宽松登记：不管扇区整体是否填完整，只要某个字段本身是有效数字就登记该字段。
+   * 这样用户「只改了经度、角度还没填」时，经度也能被记住，而不是整组被丢弃。
+   */
+  function rememberSectorInputsLoose() {
+    var defs = [
+      { id: 'sectorLon', ok: function (v) { return v >= -180 && v <= 180; } },
+      { id: 'sectorLat', ok: function (v) { return v >= -90 && v <= 90; } },
+      { id: 'sectorAzimuth', ok: function (v) { return v >= 0 && v <= 360; } },
+      { id: 'sectorAngle', ok: function (v) { return v > 0 && v <= 360; } },
+      { id: 'sectorRadius', ok: function (v) { return v > 0; } }
+    ];
+    for (var i = 0; i < defs.length; i++) {
+      var el = $(defs[i].id);
+      if (!el) continue;
+      var v = parseFloat(el.value);
+      if (!isFinite(v) || !defs[i].ok(v)) continue;
+      rememberInput(defs[i].id);
+    }
   }
 
   /**
@@ -1268,10 +1294,11 @@
     if (sectorLiveTimer) clearTimeout(sectorLiveTimer);
     sectorLiveTimer = setTimeout(function () {
       sectorLiveTimer = null;
+      // 不管扇区是否填完整，先把已输入的有效字段登记进历史，
+      // 避免「只改了经度、角度还没填」时经度也被丢弃。
+      rememberSectorInputsLoose();
       if (!readSectorInputs().error) {
         applySector({});
-        // 输入停顿后值已稳定，登记历史供空格/↓ 复用
-        rememberSectorInputs();
       }
     }, 250);
   }
