@@ -128,6 +128,13 @@ class CSVRepository:
         "会话id": "session_id",
         "valid": "valid",
         "gap": "gap",
+        # 设备/坐标系（导出->导入完整还原地图显示）
+        "device_sn": "device_sn",
+        "sn": "device_sn",
+        "设备sn": "device_sn",
+        "设备序列号": "device_sn",
+        "crs": "crs",
+        "坐标系": "crs",
     }
 
     @staticmethod
@@ -152,7 +159,7 @@ class CSVRepository:
         for field in (
             "longitude", "latitude", "timestamp", "altitude", "pci", "freq",
             "rsrp", "sinr", "rsrq", "rssi", "accuracy_m", "session_id",
-            "valid", "gap",
+            "valid", "gap", "device_sn", "crs",
         ):
             if field in normalized:
                 result[field] = normalized[field]
@@ -210,8 +217,9 @@ class CSVRepository:
                     "valid": (r.get("valid") or "1").strip() not in ("0", "false", "False"),
                     "gap": (r.get("gap") or "0").strip() in ("1", "true", "True"),
                     "sid": (r.get("session_id") or "imported").strip() or "imported",
-                    "sn": "imported",
-                    "crs": "wgs84",
+                    # 设备/坐标系：优先读 CSV 里的值，缺失时回退默认（向后兼容旧导出文件）
+                    "sn": (r.get("device_sn") or "").strip() or "imported",
+                    "crs": (r.get("crs") or "").strip() or "wgs84",
                 }
             )
         return out

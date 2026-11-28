@@ -110,6 +110,8 @@ def _csv_row(p: dict[str, object]) -> list[object]:
         1 if p.get("valid", True) else 0,
         1 if p.get("gap", False) else 0,
         p.get("sid", ""),
+        p.get("sn") if p.get("sn") is not None else "",
+        p.get("crs") if p.get("crs") is not None else "",
     ]
 
 

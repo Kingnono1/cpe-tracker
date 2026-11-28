@@ -103,6 +103,8 @@ class TrackPoint(BaseModel):
             1 if self.valid else 0,
             1 if self.gap else 0,
             self.session_id,
+            self.device_sn or "",
+            self.crs.value,
         ]
 
     def to_wire(self) -> dict[str, Any]:
@@ -146,4 +148,7 @@ CSV_HEADER = [
     "valid",
     "gap",
     "session_id",
+    # 以下为 2.13 起新增，用于导出->导入完整还原地图显示（设备/坐标系）
+    "device_sn",
+    "crs",
 ]

@@ -41,7 +41,9 @@ def test_track_point_normalizes_and_exports_all_fields():
     assert p.rssi == -60
     assert p.accuracy_m == 5
     assert len(p.to_csv_row()) == len(CSV_HEADER)
-    assert p.to_csv_row()[-1] == "sess-1"
+    # 最后两列是新增的 device_sn / crs（2.13 起）
+    assert p.to_csv_row()[-2] == "unknown_sn"
+    assert p.to_csv_row()[-1] == "wgs84"
 
 
 def test_gps_filter_accepts_normal_step_and_marks_jump_and_time_gap():
@@ -78,7 +80,7 @@ def test_sqlite_filters_by_session_and_exports_all(tmp_path):
 
 def test_csv_session_file_and_parse_roundtrip(tmp_path):
     repo = CSVRepository(tmp_path, "SN001", "sess-1")
-    p = _point(session_id="sess-1", rsrq=-9, rssi=-61, accuracy_m=4)
+    p = _point(session_id="sess-1", rsrq=-9, rssi=-61, accuracy_m=4, device_sn="SN001")
     asyncio.run(repo.append_many([p]))
 
     text = repo.path.read_text(encoding="utf-8")
@@ -88,6 +90,39 @@ def test_csv_session_file_and_parse_roundtrip(tmp_path):
     assert parsed[0]["sid"] == "sess-1"
     assert parsed[0]["rsrp"] == -85
     assert parsed[0]["sinr"] == 18
+    # 2.13 起：device_sn / crs 也要能完整还原（导出->导入对称）
+    assert parsed[0]["sn"] == "SN001"
+    assert parsed[0]["crs"] == "wgs84"
+
+
+def test_csv_export_import_preserves_sn_and_crs():
+    """导出再导入，device_sn 与 crs 应原样保留，保证地图显示一致。"""
+    from app.api.v1.data import _csv_row
+
+    # 模拟 DB 里读出的 wire 字典（含 sn / crs，非默认值）
+    wire = {
+        "t": "2026-11-28T12:00:00",
+        "lon": 118.8183, "lat": 31.8746, "alt": 10.0,
+        "pci": 246, "freq": "100", "rsrp": -85, "sinr": 18,
+        "rsrq": -9, "rssi": -61, "acc": 4.0,
+        "valid": True, "gap": False, "sid": "sess-9",
+        "sn": "SN-REAL-001", "crs": "gcj02",
+    }
+    # 导出成 CSV 行（含表头）
+    import csv, io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(CSV_HEADER)
+    w.writerow(_csv_row(wire))
+    csv_text = buf.getvalue()
+
+    # 再导回
+    parsed = CSVRepository.parse(csv_text)
+    assert len(parsed) == 1
+    assert parsed[0]["sn"] == "SN-REAL-001"
+    assert parsed[0]["crs"] == "gcj02"
+    assert parsed[0]["lon"] == 118.8183
+    assert parsed[0]["pci"] == 246
 
 
 def test_csv_parse_column_alias_compat():
