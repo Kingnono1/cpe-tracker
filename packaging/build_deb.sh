@@ -74,6 +74,15 @@ mkdir -p "$DEBROOT/DEBIAN" "$DEBROOT/opt" "$DEBROOT/usr/bin" \
 cp -a "$DIST/cpe-tracker" "$DEBROOT/opt/cpe-tracker"
 cp "$ROOT/assets/icon.png" "$DEBROOT/usr/share/icons/hicolor/256x256/apps/cpe-tracker.png"
 
+# 麒麟（Kylin/UKUI）等桌面在应用菜单、任务栏、桌面会按不同尺寸查图标，
+# 只放 256x256 一个尺寸时部分尺寸位会回退成空白/默认图标。
+# 这里把同一张源图铺到 hicolor 的常用尺寸目录；图标系统会按需缩放，
+# 关键是各尺寸目录都有注册名 cpe-tracker.png，避免「图标消失」。
+for sz in 16 24 32 48 64 128 256; do
+    mkdir -p "$DEBROOT/usr/share/icons/hicolor/${sz}x${sz}/apps"
+    cp "$ROOT/assets/icon.png" "$DEBROOT/usr/share/icons/hicolor/${sz}x${sz}/apps/cpe-tracker.png"
+done
+
 # 不用符号链接做入口：包装脚本负责把启动失败写进日志并弹窗提示，
 # 否则 GLIBC 不匹配/没有浏览器时用户只会看到「点了没反应」。
 cat > "$DEBROOT/usr/bin/cpe-tracker" <<'EOF'
@@ -111,6 +120,13 @@ $(tail -n 15 "$LOG" 2>/dev/null | sed -e 's/\x1b\[[0-9;]*m//g')
 {
     echo "==== $(date -Is) cpe-tracker $* ===="
 } >> "$LOG" 2>/dev/null || true
+
+# 麒麟（Kylin/UKUI）把图标缩略图缓存在 ~/.cache/ukui/icons，损坏后新图标
+# 不显示（表现为「图标消失」）。以当前用户身份启动时清一次，成本极低，
+# 比 postinst（root 身份，只能清 root 自己的）更有效。
+if [ -d "$HOME/.cache/ukui/icons" ]; then
+    rm -rf "$HOME/.cache/ukui/icons" 2>/dev/null || true
+fi
 
 if [ -t 1 ]; then
     "$APP" "$@" 2>&1 | tee -a "$LOG"
@@ -176,6 +192,11 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+# 麒麟（Kylin/UKUI）用独立的图标缩略图缓存，损坏后新图标永远不显示。
+# 升级安装时清掉它，让新图标立即生效，避免「图标消失」。
+if [ -d "$HOME/.cache/ukui/icons" ] || [ -d "/root/.cache/ukui/icons" ]; then
+    rm -rf "$HOME/.cache/ukui/icons" /root/.cache/ukui/icons 2>/dev/null || true
 fi
 # CPE 的 log 服务器不能选端口时固定发 514/UDP；给主程序文件加低端口绑定能力。
 if command -v setcap >/dev/null 2>&1; then
