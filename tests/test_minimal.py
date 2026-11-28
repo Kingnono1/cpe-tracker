@@ -234,3 +234,41 @@ def test_dual_cpe_fuses_gps_from_secondary():
     assert p3.longitude is None and p3.latitude is None
     assert p3.rsrp == -85
 
+
+def test_apply_cpe_settings_keeps_dual_cpe_source_type():
+    """连接主 CPE 后，若当前是「双 CPE」，数据源类型应保持 dual_cpe 而非切回 cpe。"""
+    from app.config import SourceType, settings
+    from app.services.collector import CollectorService
+
+    class _BC:
+        async def send_status(self, payload):
+            return None
+
+    class _Repo:
+        pass
+
+    col = CollectorService(settings, _BC(), _Repo())  # type: ignore[arg-type]
+    col._source = None
+    col._flush_pending = _AsyncNoop()  # type: ignore[assignment]
+
+    # 用户已选「双 CPE」
+    col._source_type = SourceType.DUAL_CPE
+    asyncio.run(
+        col.apply_cpe_settings(host="192.168.8.1", username="admin", password_enc="x")
+    )
+    assert col._source_type is SourceType.DUAL_CPE
+    assert col._s.source_type is SourceType.DUAL_CPE
+
+    # 用户当前是「自动」时，连接主 CPE 应切到 CPE
+    col._source_type = SourceType.AUTO
+    asyncio.run(
+        col.apply_cpe_settings(host="192.168.8.1", username="admin", password_enc="x")
+    )
+    assert col._source_type is SourceType.CPE
+
+
+class _AsyncNoop:
+    async def __call__(self, *args, **kwargs):
+        return None
+
+

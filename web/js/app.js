@@ -1334,7 +1334,8 @@
     // CPE 连接：连接 = 保存参数 + 试连 + 切到该设备；测试 = 只验证不切换
     $('btnCpeConnect').addEventListener('click', function () { submitCpe(true); });
     $('btnCpeTest').addEventListener('click', function () { submitCpe(false); });
-    $('btnCpe2Test').addEventListener('click', function () { submitCpe2(); });
+    $('btnCpe2Connect').addEventListener('click', function () { submitCpe2(true); });
+    $('btnCpe2Test').addEventListener('click', function () { submitCpe2(false); });
     $('cpePass').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') submitCpe(true);
     });
@@ -1659,7 +1660,12 @@
           rememberInput('cpeUser');
           $('cpePass').value = '';
           $('cpePass').placeholder = '已存密码（留空沿用）';
-          if (connect) syncSourceSeg('cpe');
+          // 连接主 CPE 后保持当前数据源：已在「双 CPE」下就继续双 CPE，
+          // 否则才切回单 CPE。
+          if (connect) {
+            var keep = state.selectedSource === 'dual_cpe' ? 'dual_cpe' : 'cpe';
+            syncSourceSeg(keep);
+          }
           // 成功提示留在原地，不要立刻被「配置摘要」刷掉；
           // 设备状态由 WS 的 status 推送到顶栏徽标里持续反映
         }
@@ -1674,7 +1680,7 @@
       });
   }
 
-  function submitCpe2() {
+  function submitCpe2(connect) {
     var host = ($('cpe2Host').value || '').trim();
     var user = ($('cpe2User').value || '').trim() || 'admin';
     var pass = $('cpe2Pass').value || '';
@@ -1684,15 +1690,16 @@
       return;
     }
     var hint = $('cpe2Hint');
-    var btn = $('btnCpe2Test');
-    btn.disabled = true;
-    hint.textContent = '正在测试从 CPE ' + host + ' …';
+    var btn = connect ? $('btnCpe2Connect') : $('btnCpe2Test');
+    var btns = [$('btnCpe2Connect'), $('btnCpe2Test')];
+    for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+    hint.textContent = (connect ? '正在连接从 CPE ' : '正在测试从 CPE ') + host + ' …';
 
     postJson(BASE + '/cpe2/config', {
       host: host,
       username: user,
       password: pass ? pass : null,
-      connect: true
+      connect: !!connect
     })
       .then(function (r) {
         hint.textContent = r.message;
@@ -1702,15 +1709,23 @@
           rememberInput('cpe2Host');
           rememberInput('cpe2User');
           $('cpe2Pass').value = '';
+          // 连接从 CPE 成功后切到「双 CPE」数据源（测试则不动）
+          if (connect) {
+            syncSourceSeg('dual_cpe');
+            postJson(BASE + '/collector/source', { source: 'dual_cpe' })
+              .catch(function () { toast('切换数据源失败', 'err'); });
+          }
         }
       })
       .catch(function (e) {
-        var msg = (e && e.message) ? e.message : '测试失败';
+        var msg = (e && e.message) ? e.message : '连接失败';
         hint.textContent = msg;
         hint.className = 'hint err';
         toast(msg, 'err');
       })
-      .finally(function () { btn.disabled = false; });
+      .finally(function () {
+        for (var i = 0; i < btns.length; i++) btns[i].disabled = false;
+      });
   }
 
   /* ================================================================

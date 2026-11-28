@@ -17,6 +17,7 @@ import time
 from fastapi import APIRouter, HTTPException
 
 from app.dependencies import CollectorDep, SettingsDep
+from app.config import SourceType
 from app.schemas.api import (
     Cpe2ConfigRequest,
     CpeConfigRequest,
@@ -176,12 +177,19 @@ async def set_cpe_config(
         await collector.apply_cpe_settings(
             host=host, username=username, password_enc=effective_enc
         )
-        # 下次启动直接按真实设备起，不再先试 mock
+        # 下次启动按真实设备起，但保持当前数据源类型：
+        # 用户若在「双 CPE」下连接主 CPE，不应被硬切回单 CPE。
+        cur = collector.source_type
+        next_src = "dual_cpe" if cur is SourceType.DUAL_CPE else "cpe"
         try:
-            update_env({"SOURCE_TYPE": "cpe"})
+            update_env({"SOURCE_TYPE": next_src})
         except OSError as e:
             logger.warning(f"SOURCE_TYPE 未能写入 .env（不影响本次运行）: {e}")
-        message += "，已切换为 CPE 数据源"
+        message += (
+            "，已切换为双 CPE 数据源"
+            if next_src == "dual_cpe"
+            else "，已切换为 CPE 数据源"
+        )
     elif ok:
         message += "（仅保存配置，未切换数据源）"
 

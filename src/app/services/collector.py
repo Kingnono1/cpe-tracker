@@ -290,11 +290,20 @@ class CollectorService:
         self._s.cpe_username = username
         if password_enc:
             self._s.cpe_password_enc = password_enc
-        self._s.source_type = SourceType.CPE
 
-        logger.info(f"CPE 参数已更新 -> {host}（user={username}），重建数据源")
+        # 连接主 CPE 后保持当前数据源类型：用户若已选「双 CPE」，
+        # 只更新主 CPE 参数并重建源，不把 dual_cpe 硬切成单 cpe。
+        # 仅当当前是 auto / mock 等非 CPE 类型时，才切到 CPE。
+        cur = self._source_type
+        keep_dual = cur is SourceType.DUAL_CPE
+        self._s.source_type = SourceType.DUAL_CPE if keep_dual else SourceType.CPE
+
+        logger.info(
+            f"CPE 参数已更新 -> {host}（user={username}），"
+            f"数据源保持 {self._s.source_type.value}，重建数据源"
+        )
         await self.flush_pending()
-        self._source_type = SourceType.CPE
+        self._source_type = SourceType.DUAL_CPE if keep_dual else SourceType.CPE
         if self._source is not None:
             await self._source.close()
             self._source = None
