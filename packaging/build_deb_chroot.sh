@@ -81,6 +81,9 @@ export DEBIAN_FRONTEND=noninteractive
 SRC_IN=/opt/cpe-src
 VENV_IN=/opt/cpe-venv
 
+# 修复可能的 dpkg 中断状态（上次安装被打断时遗留）
+dpkg --configure -a 2>/dev/null || true
+
 if [ "${SKIP_APT_UPDATE:-0}" != "1" ]; then
     apt-get update -y
 fi
