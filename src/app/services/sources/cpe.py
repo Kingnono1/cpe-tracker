@@ -29,13 +29,29 @@ class CPESource(DataSource):
 
     name = "cpe"
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        host: str | None = None,
+        username: str | None = None,
+        password_enc: str | None = None,
+    ) -> None:
         """初始化。
 
         Args:
             settings: 全局配置，提供设备地址与接口路径。
+            host: 覆盖 settings.cpe_host（从 CPE 场景用）
+            username: 覆盖 settings.cpe_username
+            password_enc: 覆盖 settings.cpe_password_enc
         """
         self._s = settings
+        # 双 CPE 场景：从 CPE 用不同地址/凭据，但复用主 CPE 的接口路径
+        self._host = host or settings.cpe_host
+        self._username = username if username is not None else settings.cpe_username
+        self._password_enc = (
+            password_enc if password_enc is not None else settings.cpe_password_enc
+        )
         self._client: httpx.AsyncClient | None = None
         self._sn = "unknown_sn"
         self._no_fix_streak = 0  # GPS 连续未定位次数，用于对外提示
@@ -43,6 +59,21 @@ class CPESource(DataSource):
         # 每轮都吐完全相同的数据，落库就变成「同一坐标重复保存」。
         self._last_fingerprint: str | None = None
         self._stale_streak = 0
+
+    @property
+    def host(self) -> str:
+        """本实例实际连接的设备 IP。"""
+        return self._host
+
+    @property
+    def base_url(self) -> str:
+        """本实例的根 URL。"""
+        return f"http://{self._host}"
+
+    @property
+    def referer(self) -> str:
+        """本实例的 Referer。"""
+        return f"{self.base_url}{self._s.cpe_sys_path}"
 
     @property
     def device_sn(self) -> str:
@@ -62,14 +93,14 @@ class CPESource(DataSource):
         表现为 404 / ReadError / 502，极易误判成「设备坏了」。内网设备一律直连。
         """
         return httpx.AsyncClient(
-            base_url=self._s.cpe_base_url,
+            base_url=self.base_url,
             timeout=self._s.cpe_timeout,
             follow_redirects=True,
             trust_env=False,
             headers={
                 "User-Agent": "Mozilla/5.0",
                 "X-Requested-With": "XMLHttpRequest",
-                "Referer": self._s.cpe_referer,
+                "Referer": self.referer,
             },
         )
 
@@ -83,7 +114,7 @@ class CPESource(DataSource):
         """
         try:
             async with httpx.AsyncClient(
-                base_url=self._s.cpe_base_url,
+                base_url=self.base_url,
                 timeout=self._s.cpe_probe_timeout,
                 trust_env=False,
             ) as c:
@@ -114,11 +145,11 @@ class CPESource(DataSource):
             SourceError: 密码未配置、请求失败或未拿到会话 Cookie。
         """
         assert self._client is not None
-        url = f"{self._s.cpe_base_url}{self._s.cpe_login_path}"
-        pwd = self._s.cpe_password_enc.strip()
+        url = f"{self.base_url}{self._s.cpe_login_path}"
+        pwd = self._password_enc.strip()
 
         logger.info(
-            f"[cpelogin] 开始登录 {url} | user={self._s.cpe_username} "
+            f"[cpelogin] 开始登录 {url} | user={self._username} "
             f"| 密文长度={len(pwd)} | 超时={self._s.cpe_login_timeout}s"
         )
 
@@ -135,11 +166,11 @@ class CPESource(DataSource):
             "_csrf": "",
             "language": "zhcn",
             "encrypted": "true",
-            "betterlte_login_user": self._s.cpe_username,
+            "betterlte_login_user": self._username,
             "betterlte_login_pass": pwd,
             "submit": "提 交",
         }
-        logger.debug(f"[cpelogin] 表单字段: {list(payload)} | Referer={self._s.cpe_referer}")
+        logger.debug(f"[cpelogin] 表单字段: {list(payload)} | Referer={self.referer}")
 
         t0 = time.perf_counter()
         try:
@@ -151,7 +182,7 @@ class CPESource(DataSource):
             logger.error(f"[cpelogin] ✗ 请求异常 {ms:.0f}ms — {type(e).__name__}: {e}")
             raise SourceError(
                 f"登录请求失败（{type(e).__name__}）: {e}；"
-                f"请确认本机与 {self._s.cpe_host} 在同一网段且设备 Web 服务正常"
+                f"请确认本机与 {self._host} 在同一网段且设备 Web 服务正常"
             ) from e
 
         ms = (time.perf_counter() - t0) * 1000
@@ -169,7 +200,7 @@ class CPESource(DataSource):
             logger.error(f"[cpelogin]   响应片段: {r.text[:200]!r}")
             raise SourceError(f"登录失败：{reason}")
 
-        logger.success(f"[cpelogin] ✓ 登录成功 @ {self._s.cpe_host}（{ms:.0f}ms）")
+        logger.success(f"[cpelogin] ✓ 登录成功 @ {self._host}（{ms:.0f}ms）")
 
     def _diagnose_login_failure(self, r: httpx.Response) -> str:
         """根据登录响应推断失败原因。

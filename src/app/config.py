@@ -52,6 +52,9 @@ class SourceType(StrEnum):
     AUTO = "auto"
     """优先尝试真实 CPE，探测失败自动降级到 mock。"""
 
+    DUAL_CPE = "dual_cpe"
+    """双 CPE：主 CPE 提供信号，从 CPE 提供 GPS（主优先用自己的 GPS）。"""
+
 
 class MapMode(StrEnum):
     """地图底图模式。"""
@@ -132,6 +135,15 @@ class Settings(BaseSettings):
             "判定设备数据停滞的连续相同轮数：设备掉线/死机时常缓存最后一次数据，"
             "每轮都返回完全相同的 GPS+LTE，连续 N 轮不变即判定停滞并自动重连"
         ),
+    )
+
+    # 从 CPE（双 CPE 模式）：主 CPE 提供信号，从 CPE 提供 GPS。
+    # 同型号设备复用主 CPE 的登录路径与接口路径，只需填地址与凭据。
+    cpe2_host: str = Field(default="", description="从 CPE 设备 IP（双 CPE 模式，空表示未启用）")
+    cpe2_username: str = "admin"
+    cpe2_password_enc: str = Field(
+        default="",
+        description="从 CPE 登录密码密文（双 CPE 模式，留空则沿用主 CPE 的密码）",
     )
 
     # ------------------------------------------------------------------

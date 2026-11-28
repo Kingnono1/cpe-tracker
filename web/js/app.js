@@ -106,7 +106,10 @@
   }
 
   function srcLabel(s) {
-    return s === 'cpe' ? 'CPE 设备' : (s === 'mock' ? '模拟数据' : '自动');
+    if (s === 'cpe') return 'CPE 设备';
+    if (s === 'dual_cpe') return '双 CPE';
+    if (s === 'mock') return '模拟数据';
+    return '自动';
   }
 
   function fmtDist(m) {
@@ -1315,13 +1318,14 @@
         .catch(function () { toast('设置失败', 'err'); });
     });
 
-    // 数据源切换（自动/设备/模拟）
+    // 数据源切换（自动/设备/模拟/双CPE）
     $('segSource').addEventListener('click', function (e) {
       var b = e.target.closest('button');
       if (!b) return;
       var src = b.dataset.src;
       state.selectedSource = src;
       setActive($('segSource'), b);
+      updateCpe2Form(src);
       postJson(BASE + '/collector/source', { source: src })
         .then(function () { toast('数据源：' + srcLabel(src)); })
         .catch(function () { toast('切换失败', 'err'); });
@@ -1330,6 +1334,7 @@
     // CPE 连接：连接 = 保存参数 + 试连 + 切到该设备；测试 = 只验证不切换
     $('btnCpeConnect').addEventListener('click', function () { submitCpe(true); });
     $('btnCpeTest').addEventListener('click', function () { submitCpe(false); });
+    $('btnCpe2Test').addEventListener('click', function () { submitCpe2(); });
     $('cpePass').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') submitCpe(true);
     });
@@ -1582,6 +1587,13 @@
     if (!b) return;
     state.selectedSource = kind;
     setActive($('segSource'), b);
+    updateCpe2Form(kind);
+  }
+
+  // 双 CPE 模式才显示从 CPE 表单
+  function updateCpe2Form(kind) {
+    var f = $('cpe2Form');
+    if (f) f.hidden = (kind !== 'dual_cpe');
   }
 
   function loadCpeConfig() {
@@ -1593,11 +1605,17 @@
         $('cpePass').value = '';
         $('cpePass').placeholder = c.has_password ? '已存密码（留空沿用）' : '登录密码（填明文）';
 
+        // 从 CPE（双 CPE）
+        if (document.activeElement !== $('cpe2Host')) $('cpe2Host').value = c.cpe2_host || '';
+        if (document.activeElement !== $('cpe2User')) $('cpe2User').value = c.cpe2_username || 'admin';
+        $('cpe2Pass').value = '';
+        $('cpe2Pass').placeholder = c.cpe2_has_password ? '已存从设备密码（留空沿用主设备）' : '从设备密码（留空沿用主设备）';
+
         var bits = [];
         if (c.has_password) bits.push('已存密码 ' + (c.password_hint || ''));
         else bits.push('请填写登录密码');
         if (c.device_sn) bits.push('设备 ' + c.device_sn);
-        if (c.source_type === 'cpe' && c.source_healthy) {
+        if ((c.source_type === 'cpe' || c.source_type === 'dual_cpe') && c.source_healthy) {
           var ls = state.lastStatus;
           if (ls && ls.gps_no_fix_streak > 0) {
             bits.push('等待 GPS 定位（已 ' + ls.gps_no_fix_streak + ' 次）');
@@ -1654,6 +1672,45 @@
       .finally(function () {
         for (var i = 0; i < btns.length; i++) btns[i].disabled = false;
       });
+  }
+
+  function submitCpe2() {
+    var host = ($('cpe2Host').value || '').trim();
+    var user = ($('cpe2User').value || '').trim() || 'admin';
+    var pass = $('cpe2Pass').value || '';
+    if (!host) {
+      toast('请先填写从 CPE 设备 IP', 'err');
+      $('cpe2Host').focus();
+      return;
+    }
+    var hint = $('cpe2Hint');
+    var btn = $('btnCpe2Test');
+    btn.disabled = true;
+    hint.textContent = '正在测试从 CPE ' + host + ' …';
+
+    postJson(BASE + '/cpe2/config', {
+      host: host,
+      username: user,
+      password: pass ? pass : null,
+      connect: true
+    })
+      .then(function (r) {
+        hint.textContent = r.message;
+        hint.className = 'hint ' + (r.ok ? 'ok' : 'err');
+        toast(r.message, r.ok ? 'ok' : 'err');
+        if (r.ok) {
+          rememberInput('cpe2Host');
+          rememberInput('cpe2User');
+          $('cpe2Pass').value = '';
+        }
+      })
+      .catch(function (e) {
+        var msg = (e && e.message) ? e.message : '测试失败';
+        hint.textContent = msg;
+        hint.className = 'hint err';
+        toast(msg, 'err');
+      })
+      .finally(function () { btn.disabled = false; });
   }
 
   /* ================================================================

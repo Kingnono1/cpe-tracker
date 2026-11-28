@@ -29,6 +29,7 @@ from app.services.broadcaster import Broadcaster
 from app.services.geo_filter import check_point
 from app.services.sources.base import DataSource, SourceError
 from app.services.sources.cpe import CPESource
+from app.services.sources.dual_cpe import DualCPESource
 from app.services.sources.mock import MockSource
 from app.utils.coord import convert
 from app.utils.logging import logger
@@ -200,6 +201,8 @@ class CollectorService:
         """
         if kind is SourceType.MOCK:
             return MockSource()
+        if kind is SourceType.DUAL_CPE:
+            return DualCPESource(self._s)
         return CPESource(self._s)
 
     async def _resolve_source(self) -> DataSource:
@@ -353,7 +356,7 @@ class CollectorService:
             session_active=self._session_active,
             gps_no_fix_streak=(
                 self._source.gps_no_fix_streak
-                if isinstance(self._source, CPESource)
+                if isinstance(self._source, (CPESource, DualCPESource))
                 else 0
             ),
         )
@@ -486,7 +489,7 @@ class CollectorService:
         「GPS 未定位返回 None」的语义，mock 源不会走到这里，故直接短路。
         """
         # 仅 CPE 源存在 GPS 未定位的概念；其它源不会返回 None
-        if not isinstance(self._source, CPESource):
+        if not isinstance(self._source, (CPESource, DualCPESource)):
             return
         streak = self._source.gps_no_fix_streak
         if streak <= 0:

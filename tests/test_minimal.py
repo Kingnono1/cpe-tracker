@@ -167,3 +167,70 @@ def test_no_gps_point_stores_signal_without_coord(tmp_path):
     assert row[1] == "" and row[2] == ""  # longitude/latitude 列为空串
     assert row[6] == -91  # rsrp 保留
 
+
+def test_dual_cpe_fuses_gps_from_secondary():
+    """双 CPE：主 CPE 无 GPS 时用从 CPE 坐标补全；主 CPE 有 GPS 则用主的。"""
+    from app.services.sources.dual_cpe import DualCPESource
+    from app.config import settings
+
+    dual = DualCPESource(settings)
+
+    class _Fake:
+        def __init__(self, point, sn="s1"):
+            self._p = point
+            self.device_sn_value = sn
+            self.host_value = "192.168.8.2"
+
+        @property
+        def device_sn(self):
+            return self.device_sn_value
+
+        @property
+        def host(self):
+            return self.host_value
+
+        async def read(self):
+            return self._p
+
+        async def open(self):
+            return None
+
+        async def close(self):
+            return None
+
+        async def probe(self):
+            return True
+
+    def mk(rsrp, lon, lat):
+        return TrackPoint(
+            timestamp=datetime(2026, 11, 22, 15, 0, 0),
+            longitude=lon,
+            latitude=lat,
+            rsrp=rsrp,
+            sinr=10,
+        )
+
+    # 场景1：主 CPE 有 GPS -> 用主坐标
+    dual._primary = _Fake(mk(-85, 118.1, 31.1), sn="MAIN")
+    dual._secondary = _Fake(mk(-90, 119.9, 32.9), sn="SEC")
+    dual._secondary_ready = True
+    p1 = asyncio.run(dual.read())
+    assert p1.longitude == 118.1 and p1.latitude == 31.1  # 主坐标
+    assert p1.rsrp == -85  # 主信号
+
+    # 场景2：主 CPE 无 GPS -> 用从 CPE 坐标补全
+    dual._primary = _Fake(mk(-85, None, None), sn="MAIN")
+    dual._secondary = _Fake(mk(-90, 119.9, 32.9), sn="SEC")
+    dual._secondary_ready = True
+    dual._last_gps = None
+    p2 = asyncio.run(dual.read())
+    assert p2.longitude == 119.9 and p2.latitude == 32.9  # 从坐标
+    assert p2.rsrp == -85  # 主信号保留
+
+    # 场景3：从 CPE 也未就绪 -> 保持无坐标（仅信号）
+    dual._secondary_ready = False
+    dual._last_gps = None
+    p3 = asyncio.run(dual.read())
+    assert p3.longitude is None and p3.latitude is None
+    assert p3.rsrp == -85
+

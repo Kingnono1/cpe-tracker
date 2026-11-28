@@ -17,7 +17,12 @@ import time
 from fastapi import APIRouter, HTTPException
 
 from app.dependencies import CollectorDep, SettingsDep
-from app.schemas.api import CpeConfigRequest, CpeConfigResponse, CpeTestResponse
+from app.schemas.api import (
+    Cpe2ConfigRequest,
+    CpeConfigRequest,
+    CpeConfigResponse,
+    CpeTestResponse,
+)
 from app.services.sources.base import SourceError
 from app.services.sources.cpe import CPESource
 from app.utils.crypto import encrypt_password, mask_secret
@@ -77,6 +82,9 @@ async def get_cpe_config(settings: SettingsDep, collector: CollectorDep) -> CpeC
         device_sn="" if st.device_sn == "unknown_sn" else st.device_sn,
         source_healthy=st.source_healthy,
         last_error=st.last_error,
+        cpe2_host=settings.cpe2_host,
+        cpe2_username=settings.cpe2_username,
+        cpe2_has_password=bool(settings.cpe2_password_enc.strip()),
     )
 
 
@@ -178,6 +186,112 @@ async def set_cpe_config(
         message += "（仅保存配置，未切换数据源）"
 
     logger.info(f"[cpe] 配置保存 host={host} user={username} 结果={ok} - {message}")
+
+    return CpeTestResponse(
+        ok=ok,
+        reachable=reachable,
+        message=message,
+        device_sn=sn,
+        elapsed_ms=round(elapsed, 1),
+    )
+
+
+@router.post("/cpe2/config", response_model=CpeTestResponse, summary="保存并测试从 CPE 连接")
+async def set_cpe2_config(
+    body: Cpe2ConfigRequest, settings: SettingsDep
+) -> CpeTestResponse:
+    """保存从 CPE 的连接参数（双 CPE 模式），并按需立即试连。
+
+    从 CPE 与主 CPE 同型号，复用主 CPE 的登录路径与接口路径，只换地址与凭据。
+
+    Args:
+        body: 从 CPE 连接参数
+        settings: 全局配置
+
+    Returns:
+        连接测试结果。
+    """
+    host = _normalize_host(body.host)
+    username = body.username.strip() or "admin"
+
+    # 密码：填了就加密，留空沿用主 CPE 的密码
+    password_enc: str | None = None
+    if body.password:
+        try:
+            password_enc = encrypt_password(body.password)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
+    effective_enc = password_enc or settings.cpe_password_enc.strip()
+    if not effective_enc:
+        raise HTTPException(
+            status_code=400,
+            detail="还没有可用的登录密码，请填写从 CPE 密码（或先配置主 CPE 密码）",
+        )
+
+    # 落盘从 CPE 参数
+    updates = {
+        "CPE2_HOST": host,
+        "CPE2_USERNAME": username,
+    }
+    # 从 CPE 密码只有显式填写时才单独保存；否则运行时沿用主 CPE 密码
+    if password_enc:
+        updates["CPE2_PASSWORD_ENC"] = password_enc
+    try:
+        update_env(updates)
+    except OSError as e:
+        logger.error(f"写入 .env 失败: {e}")
+        raise HTTPException(
+            status_code=500, detail=f"配置无法写入 .env（{e}），请检查项目目录权限"
+        ) from e
+
+    # 用副本试连（复用主 CPE 的接口路径）
+    trial_settings = settings.model_copy(
+        update={
+            "cpe2_host": host,
+            "cpe2_username": username,
+            "cpe2_password_enc": effective_enc,
+        }
+    )
+    t0 = time.perf_counter()
+    cpe = CPESource(
+        trial_settings,
+        host=host,
+        username=username,
+        password_enc=effective_enc,
+    )
+    sn = ""
+    reachable = False
+    ok = False
+
+    try:
+        reachable = await cpe.probe()
+        if not reachable:
+            message = (
+                f"连不上从 CPE {host}：设备无响应。请确认本机与该 IP 在同一网段、"
+                "网线/无线已连上设备"
+            )
+        else:
+            try:
+                await cpe.open()
+                sn = cpe.device_sn
+                ok = True
+                message = f"从 CPE 连接成功，设备序列号 {sn}"
+            except SourceError as e:
+                message = f"从 CPE 可达但登录失败：{e}"
+    except Exception as e:  # noqa: BLE001
+        logger.exception(f"从 CPE 试连异常: {e}")
+        message = f"试连异常：{type(e).__name__}: {e}"
+    finally:
+        await cpe.close()
+        elapsed = (time.perf_counter() - t0) * 1000
+
+    if ok and body.connect:
+        message += "，已保存从 CPE 参数（切到「双CPE」数据源后生效）"
+    elif ok:
+        message += "（仅保存配置）"
+
+    logger.info(f"[cpe2] 配置保存 host={host} user={username} 结果={ok} - {message}")
 
     return CpeTestResponse(
         ok=ok,

@@ -190,6 +190,9 @@ class CpeConfigResponse(BaseModel):
     device_sn: str = Field(default="", description="最近一次识别到的设备序列号")
     source_healthy: bool = Field(default=False, description="数据源当前是否正常")
     last_error: str | None = Field(default=None, description="最近一次采集错误")
+    cpe2_host: str = Field(default="", description="从 CPE 设备 IP（双 CPE 模式）")
+    cpe2_username: str = Field(default="admin", description="从 CPE 登录用户名")
+    cpe2_has_password: bool = Field(default=False, description="从 CPE 是否已单独保存密码")
 
 
 class CpeConfigRequest(BaseModel):
@@ -204,6 +207,20 @@ class CpeConfigRequest(BaseModel):
         default=None, max_length=32, description="明文密码；留空则沿用已保存的密码"
     )
     connect: bool = Field(default=True, description="保存后是否立即测试连接并切换到该设备")
+
+
+class Cpe2ConfigRequest(BaseModel):
+    """提交从 CPE 的连接参数（双 CPE 模式）。
+
+    ``password`` 留空表示「沿用主 CPE 的密码」。
+    """
+
+    host: str = Field(min_length=1, max_length=255, description="从 CPE 设备 IP 或主机名")
+    username: str = Field(default="admin", min_length=1, max_length=64, description="登录用户名")
+    password: str | None = Field(
+        default=None, max_length=32, description="明文密码；留空则沿用主 CPE 密码"
+    )
+    connect: bool = Field(default=True, description="保存后是否立即测试连接")
 
 
 class CpeTestResponse(BaseModel):
