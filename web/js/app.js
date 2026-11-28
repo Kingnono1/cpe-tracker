@@ -1215,6 +1215,15 @@
     return p[0] >= 0 && p[0] <= engine.width && p[1] >= 0 && p[1] <= engine.height;
   }
 
+  /** 把扇区五个输入值登记到输入历史（空格/↓ 可唤起复用）。 */
+  function rememberSectorInputs() {
+    rememberInput('sectorLon');
+    rememberInput('sectorLat');
+    rememberInput('sectorAzimuth');
+    rememberInput('sectorAngle');
+    rememberInput('sectorRadius');
+  }
+
   /**
    * 应用扇区参数。
    * @param {Object} [opts] {notify:boolean 校验失败时弹提示, center:boolean 是否强制居中}
@@ -1245,11 +1254,7 @@
     }
 
     if (opts.notify) {
-      rememberInput('sectorLon');
-      rememberInput('sectorLat');
-      rememberInput('sectorAzimuth');
-      rememberInput('sectorAngle');
-      rememberInput('sectorRadius');
+      rememberSectorInputs();
     }
 
     hint.className = 'hint ok';
@@ -1263,7 +1268,11 @@
     if (sectorLiveTimer) clearTimeout(sectorLiveTimer);
     sectorLiveTimer = setTimeout(function () {
       sectorLiveTimer = null;
-      if (!readSectorInputs().error) applySector({});
+      if (!readSectorInputs().error) {
+        applySector({});
+        // 输入停顿后值已稳定，登记历史供空格/↓ 复用
+        rememberSectorInputs();
+      }
     }, 250);
   }
 

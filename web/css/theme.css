@@ -423,7 +423,7 @@ select:focus, input:focus {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, .06);
 }
 .sector-form > label { display: flex; align-items: center; gap: 6px; }
-.sector-form input[type="number"] {
+.sector-form input {
   width: 100%;
   cursor: text;
 }
