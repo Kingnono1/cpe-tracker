@@ -40,6 +40,8 @@
 
     // 数据
     this.points = [];
+    // 收藏标记：独立图层，画在轨迹之上，用于高亮收藏点
+    this.markers = [];
     this.colorMode = 'rsrp';
     this.colorOf = opts.colorOf || function () { return '#2563eb'; };
     this.segmentColorOf = opts.segmentColorOf || null;
@@ -292,6 +294,47 @@
   };
 
   /* ================================================================
+     收藏标记（在地图上高亮收藏点）
+     ================================================================ */
+  /**
+   * 计算并缓存一个收藏标记的世界坐标。
+   * @param {Object} m 标记对象 {lon, lat, ...}
+   */
+  MapEngine.prototype._projectMarker = function (m) {
+    if (m.lon == null || m.lat == null) {
+      m._noCoord = true;
+      m._wx = m._wy = null;
+      return;
+    }
+    m._noCoord = false;
+    var ll = Coord.convert(m.lon, m.lat, m.crs || 'wgs84', this.source.crs);
+    var w = Coord.project(ll[0], ll[1]);
+    m._wx = w[0];
+    m._wy = w[1];
+  };
+
+  /** 重算全部收藏标记投影。 */
+  MapEngine.prototype._reprojectMarkers = function () {
+    for (var i = 0; i < this.markers.length; i++) this._projectMarker(this.markers[i]);
+  };
+
+  /**
+   * 全量设置收藏标记。
+   * @param {Array<Object>} markers 收藏标记数组（含 lon/lat 字段）
+   */
+  MapEngine.prototype.setMarkers = function (markers) {
+    this.markers = markers || [];
+    this._reprojectMarkers();
+    this._dirty = true;
+  };
+
+  /** 清空收藏标记。 */
+  MapEngine.prototype.clearMarkers = function () {
+    this.markers = [];
+    this._dirty = true;
+  };
+
+  /* ================================================================
      辐射扇区
      ================================================================ */
   /**
@@ -419,6 +462,7 @@
       this.cy = w[1];
       this._reprojectAll();
       this._reprojectSectors();
+      this._reprojectMarkers();
     }
 
     this._dirty = true;
@@ -959,6 +1003,55 @@
   };
 
   /* ================================================================
+     收藏标记绘制（画在轨迹之上，高亮收藏点）
+     ================================================================ */
+  MapEngine.prototype._drawMarkers = function () {
+    if (!this.markers.length) return;
+    var ctx = this.ctx;
+    var s = this._scale();
+    var ox = this.width / 2 - this.cx * s;
+    var oy = this.height / 2 - this.cy * s;
+    var pad = 80;
+
+    for (var i = 0; i < this.markers.length; i++) {
+      var m = this.markers[i];
+      if (m._noCoord) continue;
+      var x = m._wx * s + ox;
+      var y = m._wy * s + oy;
+      if (x < -pad || x > this.width + pad || y < -pad || y > this.height + pad) continue;
+
+      // 收藏点用金色五角星 + 白色描边高亮，叠加暗色光晕提升在任意底图上的对比度
+      var r = this.zoom >= 16 ? 10 : (this.zoom >= 13 ? 8 : 6);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, r + 5, 0, 6.283185307179586);
+      ctx.fillStyle = 'rgba(245, 158, 11, .28)';
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.beginPath();
+      for (var k = 0; k < 10; k++) {
+        var ang = -Math.PI / 2 + k * Math.PI / 5;
+        var rad = (k % 2 === 0) ? r : r * 0.45;
+        var px = Math.cos(ang) * rad;
+        var py = Math.sin(ang) * rad;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#f59e0b';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+
+  /* ================================================================
      比例尺
      ================================================================ */
   /**
@@ -1009,6 +1102,33 @@
       if (dy > tol || dy < -tol) continue;
       var d = dx * dx + dy * dy;
       if (d < bestD) { bestD = d; best = p; }
+    }
+    return best;
+  };
+
+  /**
+   * 查找屏幕坐标附近的收藏标记（优先级高于轨迹点，星星更醒目）。
+   * @param {number} sx 屏幕 X
+   * @param {number} sy 屏幕 Y
+   * @param {number} [tol] 容差像素
+   * @returns {Object|null} 命中的收藏标记
+   */
+  MapEngine.prototype.hitTestMarker = function (sx, sy, tol) {
+    tol = tol || 14;
+    var s = this._scale();
+    var ox = this.width / 2 - this.cx * s;
+    var oy = this.height / 2 - this.cy * s;
+    var best = null, bestD = tol * tol;
+
+    for (var i = this.markers.length - 1; i >= 0; i--) {
+      var m = this.markers[i];
+      if (m._noCoord) continue;
+      var dx = m._wx * s + ox - sx;
+      if (dx > tol || dx < -tol) continue;
+      var dy = m._wy * s + oy - sy;
+      if (dy > tol || dy < -tol) continue;
+      var d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = m; }
     }
     return best;
   };
@@ -1090,9 +1210,15 @@
         self._last = null;
         cv.classList.remove('dragging');
         if (isClick) {
-          var hit = self.hitTest(e.offsetX, e.offsetY);
-          if (hit) {
-            self._emit('pointclick', { point: hit, x: e.offsetX, y: e.offsetY });
+          // 优先命中收藏标记（星星在上层、更醒目），其次才是轨迹点
+          var marker = self.hitTestMarker(e.offsetX, e.offsetY);
+          if (marker) {
+            self._emit('markerclick', { marker: marker, x: e.offsetX, y: e.offsetY });
+          } else {
+            var hit = self.hitTest(e.offsetX, e.offsetY);
+            if (hit) {
+              self._emit('pointclick', { point: hit, x: e.offsetX, y: e.offsetY });
+            }
           }
         }
         // 拖拽结束通知一次：面板上「当前中心」这类跟随视图的信息靠它刷新
@@ -1171,6 +1297,7 @@
 
     this._drawSectors();
     this._drawTrack();
+    this._drawMarkers();
     this._emit('render');
   };
 

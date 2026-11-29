@@ -6,7 +6,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+import csv
+import io
+from datetime import datetime
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 
 from app.dependencies import RepoDep
 from app.schemas.api import (
@@ -18,6 +23,11 @@ from app.schemas.api import (
 )
 
 router = APIRouter(prefix="/favorites", tags=["favorites"])
+
+# 收藏导出 CSV 表头：独立于轨迹 CSV，额外带备注 note 列，便于导入还原备注。
+_FAVORITE_HEADER = [
+    "created_at", "t", "lon", "lat", "rsrp", "sinr", "pci", "dist_m", "note",
+]
 
 
 @router.get("", response_model=FavoriteListResponse, summary="读取轨迹点收藏")
@@ -52,3 +62,96 @@ async def delete_favorite(favorite_id: int, repo: RepoDep) -> OkResponse:
     if not await repo.delete_favorite(favorite_id):
         raise HTTPException(status_code=404, detail="收藏不存在或已删除")
     return OkResponse(message="收藏已删除")
+
+
+@router.get("/export.csv", summary="导出收藏为 CSV")
+async def export_favorites(repo: RepoDep) -> StreamingResponse:
+    """把全部收藏导出为 CSV 下载（含备注 note），可导入到本机或他人环境。"""
+    items = await repo.list_favorites()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(_FAVORITE_HEADER)
+    for f in items:
+        w.writerow([
+            f.get("created_at", ""),
+            f.get("t") or "",
+            f.get("lon", ""),
+            f.get("lat", ""),
+            "" if f.get("rsrp") is None else f["rsrp"],
+            "" if f.get("sinr") is None else f["sinr"],
+            "" if f.get("pci") is None else f["pci"],
+            "" if f.get("dist_m") is None else f["dist_m"],
+            f.get("note", ""),
+        ])
+    buf.seek(0)
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="favorites_export_{stamp}.csv"'
+        },
+    )
+
+
+@router.post("/import", response_model=FavoriteListResponse, summary="导入收藏 CSV")
+async def import_favorites(
+    repo: RepoDep,
+    file: UploadFile = File(description="收藏导出的 CSV 文件"),
+) -> FavoriteListResponse:
+    """解析上传的收藏 CSV 并写入数据库，返回导入后的完整列表。
+
+    与轨迹导入不同，收藏导入会落库（收藏本身就是持久化数据）。重复导入
+    同一文件会新增记录（不做去重），如需去重请先清空或人工删除。
+    """
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="文件为空")
+
+    text: str | None = None
+    for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise HTTPException(status_code=400, detail="无法识别文件编码")
+
+    imported = 0
+    reader = csv.DictReader(io.StringIO(text))
+    for row in reader:
+        try:
+            lon = float((row.get("lon") or "").strip())
+            lat = float((row.get("lat") or "").strip())
+        except (TypeError, ValueError):
+            continue
+
+        def _num(key: str) -> float | None:
+            v = (row.get(key) or "").strip()
+            try:
+                return float(v)
+            except ValueError:
+                return None
+
+        def _int(key: str) -> int | None:
+            n = _num(key)
+            return int(n) if n is not None else None
+
+        await repo.add_favorite({
+            "t": (row.get("t") or "").strip() or None,
+            "lon": lon,
+            "lat": lat,
+            "rsrp": _num("rsrp"),
+            "sinr": _num("sinr"),
+            "pci": _int("pci"),
+            "dist_m": _num("dist_m"),
+            "note": (row.get("note") or "").strip(),
+        })
+        imported += 1
+
+    if imported == 0:
+        raise HTTPException(status_code=400, detail="未解析到有效收藏（检查 lon/lat 列）")
+
+    return FavoriteListResponse(items=await repo.list_favorites())
+

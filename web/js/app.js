@@ -1579,6 +1579,16 @@
       if (e.key === 'Escape' && !$('favoriteModal').hidden) closeFavoriteModal();
     });
 
+    // 收藏导出/导入 + 下滑栏折叠
+    $('btnFavExport').addEventListener('click', exportFavorites);
+    $('btnFavImport').addEventListener('click', function () { $('favFile').click(); });
+    $('favFile').addEventListener('change', function () {
+      if (this.files && this.files[0]) importFavoritesFile(this.files[0]);
+    });
+    $('btnFavToggle').addEventListener('click', function () {
+      $('favoriteDropdown').classList.toggle('open');
+    });
+
     // 告警条关闭
     $('alertClose').addEventListener('click', function () {
       hideAlert(); state.weakActive = false;
@@ -1897,6 +1907,7 @@
       empty.className = 'favorite-empty';
       empty.textContent = '暂无收藏';
       list.appendChild(empty);
+      syncFavoriteMarkers();
       return;
     }
     favoriteItems.forEach(function (f) {
@@ -1904,34 +1915,63 @@
       item.className = 'favorite-item';
       item.tabIndex = 0;
       item.setAttribute('role', 'button');
-      item.title = '查看并编辑备注；坐标 ' + f.lon + ', ' + f.lat;
+      item.dataset.favId = f.id;
 
-      var title = document.createElement('div');
-      title.className = 'favorite-item-title';
-      title.textContent = (f.t ? fmtTickTime(f.t) : f.created_at) + ' · PCI ' +
-        (f.pci == null ? '—' : f.pci);
-      item.appendChild(title);
-
-      var meta = document.createElement('div');
-      meta.className = 'favorite-item-meta';
-      meta.textContent = 'RSRP ' + (f.rsrp == null ? '—' : f.rsrp) +
-        ' · SINR ' + (f.sinr == null ? '—' : f.sinr) +
-        (f.dist_m == null ? '' : ' · ' + fmtDist(f.dist_m));
-      item.appendChild(meta);
-
-      if (f.note) {
-        var note = document.createElement('div');
-        note.className = 'favorite-item-note';
-        note.textContent = f.note;
-        item.appendChild(note);
+      // 列表项只显示备注信息（用户核心诉求）；无备注时给出简短摘要
+      var note = (f.note || '').trim();
+      if (note) {
+        var noteEl = document.createElement('div');
+        noteEl.className = 'favorite-item-note';
+        noteEl.textContent = note;
+        item.appendChild(noteEl);
+      } else {
+        var title = document.createElement('div');
+        title.className = 'favorite-item-title';
+        title.textContent = '（无备注）';
+        item.appendChild(title);
+        var meta = document.createElement('div');
+        meta.className = 'favorite-item-meta';
+        meta.textContent = (f.t ? fmtTickTime(f.t) : f.created_at) +
+          ' · ' + Number(f.lat).toFixed(5) + ', ' + Number(f.lon).toFixed(5);
+        item.appendChild(meta);
       }
-      function edit() { openFavoriteModal(f, f.id); }
-      item.addEventListener('click', edit);
+
+      item.title = '点击查看详情；坐标 ' + Number(f.lon).toFixed(6) + ', ' +
+        Number(f.lat).toFixed(6);
+      item.addEventListener('click', function () { viewFavorite(f); });
       item.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(); }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); viewFavorite(f); }
       });
       list.appendChild(item);
     });
+    syncFavoriteMarkers();
+  }
+
+  /** 把收藏同步到地图标记图层，并在地图上高亮。 */
+  function syncFavoriteMarkers() {
+    engine.setMarkers(favoriteItems.map(function (f) {
+      return {
+        id: f.id,
+        lon: f.lon,
+        lat: f.lat,
+        note: f.note || '',
+        crs: 'wgs84'
+      };
+    }));
+  }
+
+  /** 查看收藏详情（点击列表项）：弹窗展示完整信息并可编辑备注。 */
+  function viewFavorite(f) {
+    openFavoriteModal({
+      t: f.t || null,
+      lon: f.lon,
+      lat: f.lat,
+      rsrp: f.rsrp == null ? null : f.rsrp,
+      sinr: f.sinr == null ? null : f.sinr,
+      pci: f.pci == null ? null : f.pci,
+      dist_m: f.dist_m == null ? null : f.dist_m,
+      note: f.note || ''
+    }, f.id);
   }
 
   function loadFavorites() {
@@ -1982,6 +2022,45 @@
     }
   }
 
+  /** 导出全部收藏为 CSV 下载。 */
+  function exportFavorites() {
+    var a = document.createElement('a');
+    a.href = BASE + '/favorites/export.csv';
+    a.download = 'favorites_export.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    toast('已开始导出收藏 CSV', 'ok');
+  }
+
+  /** 选择收藏 CSV 文件并导入。 */
+  function importFavoritesFile(file) {
+    if (!file) return;
+    var fd = new FormData();
+    fd.append('file', file);
+    var btn = $('btnFavImport');
+    btn.disabled = true;
+    fetch(BASE + '/favorites/import', { method: 'POST', body: fd })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (!r.ok) throw new Error((d && d.detail) ? String(d.detail) : ('HTTP ' + r.status));
+          return d;
+        });
+      })
+      .then(function (d) {
+        favoriteItems = (d && d.items) || [];
+        renderFavorites();
+        toast('导入成功，共 ' + favoriteItems.length + ' 条收藏', 'ok');
+      })
+      .catch(function (e) {
+        toast((e && e.message) || '导入失败', 'err');
+      })
+      .finally(function () {
+        btn.disabled = false;
+        $('favFile').value = '';
+      });
+  }
+
   /* ================================================================
      引擎事件
      ================================================================ */
@@ -2007,6 +2086,15 @@
     });
 
     engine.on('pointclick', function (e) { openPointFavorite(e.point); });
+    engine.on('markerclick', function (e) {
+      // 点击地图上的收藏星星 -> 打开该收藏详情
+      var m = e.marker;
+      var item = null;
+      for (var i = 0; i < favoriteItems.length; i++) {
+        if (favoriteItems[i].id === m.id) { item = favoriteItems[i]; break; }
+      }
+      if (item) viewFavorite(item);
+    });
     engine.on('followchange', function (on) { updateFollowBtn(on); });
     engine.on('tileerror', function () {
       toast('底图加载失败较多，建议切换底图源或检查网络', '');

@@ -822,7 +822,9 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
   text-align: center;
   font-size: 10px;
 }
-.favorite-list { margin-top: 7px; display: grid; gap: 6px; }
+.favorite-list { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; padding: 2px; }
+.favorite-list::-webkit-scrollbar { width: 6px; }
+.favorite-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
 .favorite-empty { color: var(--text-3); font-size: 11px; padding: 4px 0; }
 .favorite-item {
   padding: 7px 8px;
@@ -832,6 +834,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
   cursor: pointer;
 }
 .favorite-item:hover { border-color: var(--primary); background: var(--primary-soft); }
+.favorite-item.active { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, .18); }
 .favorite-item-title { font-size: 11.5px; font-weight: 600; color: var(--text-1); }
 .favorite-item-meta { margin-top: 3px; font: 10.5px var(--mono); color: var(--text-2); }
 .favorite-item-note {
@@ -841,7 +844,42 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+  /* 列表项只展示备注概要，超长截断，点开看完整 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
+/* 收藏下滑栏 */
+.favorite-dropdown { margin-top: 7px; }
+.favorite-dropdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.favorite-dropdown-head:hover { border-color: var(--primary); }
+.favorite-dropdown-title { font-weight: 600; color: var(--text-1); }
+.favorite-dropdown-caret { transition: transform .18s ease; }
+.favorite-dropdown.open .favorite-dropdown-caret { transform: rotate(180deg); }
+.favorite-dropdown .favorite-list {
+  margin-top: 6px;
+  display: none;
+}
+.favorite-dropdown.open .favorite-list { display: grid; }
+.favorite-item-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.favorite-item-actions .btn { padding: 2px 7px; font-size: 10.5px; }
 .favorite-modal {
   position: absolute;
   inset: 0;

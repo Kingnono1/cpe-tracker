@@ -394,3 +394,64 @@ class _AsyncNoop:
         return None
 
 
+def test_favorites_export_import_roundtrip(tmp_path):
+    """收藏导出 CSV 再导入，应保留备注 note 与坐标等关键字段。"""
+    import io
+    import csv as _csv
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1.favorites import router, _FAVORITE_HEADER
+
+    repo = SQLiteRepository(tmp_path / "fav.db")
+    asyncio.run(
+        repo.add_favorite(
+            {
+                "t": "2026-11-28T12:00:00",
+                "lon": 118.8183,
+                "lat": 31.8746,
+                "rsrp": -85,
+                "sinr": 18,
+                "pci": 246,
+                "dist_m": 123.4,
+                "note": "路口弱覆盖，需复测",
+            }
+        )
+    )
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.repo = repo
+    client = TestClient(app)
+
+    # 导出
+    r = client.get("/api/v1/favorites/export.csv")
+    assert r.status_code == 200
+    rows = list(_csv.DictReader(io.StringIO(r.text)))
+    assert len(rows) == 1
+    assert rows[0]["note"] == "路口弱覆盖，需复测"
+    assert float(rows[0]["lon"]) == 118.8183
+    assert rows[0]["pci"] == "246"
+
+    # 导出的表头应包含 note 列
+    assert "note" in _FAVORITE_HEADER
+
+    # 导入：清空库后导入，应还原 1 条收藏且备注保留
+    repo2 = SQLiteRepository(tmp_path / "fav2.db")
+    app2 = FastAPI()
+    app2.include_router(router, prefix="/api/v1")
+    app2.state.repo = repo2
+    client2 = TestClient(app2)
+
+    r2 = client2.post(
+        "/api/v1/favorites/import",
+        files={"file": ("favs.csv", r.text.encode("utf-8"), "text/csv")},
+    )
+    assert r2.status_code == 200
+    items = r2.json()["items"]
+    assert len(items) == 1
+    assert items[0]["note"] == "路口弱覆盖，需复测"
+    assert items[0]["lon"] == 118.8183
+    assert items[0]["pci"] == 246
+
+
+
