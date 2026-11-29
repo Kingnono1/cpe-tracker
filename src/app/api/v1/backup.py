@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import io
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -19,6 +20,16 @@ from pydantic import BaseModel
 
 from app.dependencies import CollectorDep, RepoDep
 from app.models.track import CSV_HEADER
+
+logger = logging.getLogger(__name__)
+
+# openpyxl 用于生成/解析多 sheet 的 xlsx。顶层导入（而非函数内延迟导入），
+# 保证 PyInstaller 静态分析能稳定收集到该依赖；缺包时在导出路径给出明确报错。
+try:
+    from openpyxl import Workbook, load_workbook
+except ImportError:  # noqa: BLE001 - 缺依赖时降级为友好报错而非启动崩溃
+    Workbook = None  # type: ignore[assignment]
+    load_workbook = None  # type: ignore[assignment]
 
 router = APIRouter(prefix="/backup", tags=["backup"])
 
@@ -38,7 +49,8 @@ class ImportPathRequest(BaseModel):
 
 def _build_workbook(repo_favs: list[dict], track_points: list[dict], sectors: list[dict]) -> bytes:
     """把三份数据组装成 xlsx 字节流。"""
-    from openpyxl import Workbook
+    if Workbook is None:
+        raise RuntimeError("缺少 openpyxl 依赖，无法生成 Excel 文件")
 
     wb = Workbook()
 
@@ -187,7 +199,8 @@ def _row_to_track(row: list, header: list[str]) -> dict | None:
 
 def _parse_workbook(data: bytes) -> tuple[list[dict], list[dict], list[dict]]:
     """解析 xlsx 字节流，返回 (favorites, track_points, sectors)。"""
-    from openpyxl import load_workbook
+    if load_workbook is None:
+        raise RuntimeError("缺少 openpyxl 依赖，无法解析 Excel 文件")
 
     wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     favs: list[dict] = []
@@ -232,14 +245,23 @@ async def export_xlsx(
     collector: CollectorDep,
 ) -> Response:
     """把收藏、轨迹、扇区合并导出为一个 xlsx（三个 sheet）。"""
-    await collector.flush_pending()
-    favs = await repo.list_favorites()
-    # 轨迹：导出当前会话的全部点（与前端画布一致的最稳妥来源是 DB 会话），
-    # 这里导出全部已落库轨迹点（时间升序）。
-    tracks = await repo.recent(limit=1_000_000)
-    sectors = await repo.list_sectors()
+    try:
+        await collector.flush_pending()
+        favs = await repo.list_favorites()
+        # 轨迹：导出当前会话的全部点（与前端画布一致的最稳妥来源是 DB 会话），
+        # 这里导出全部已落库轨迹点（时间升序）。
+        tracks = await repo.recent(limit=1_000_000)
+        sectors = await repo.list_sectors()
+    except Exception as exc:  # noqa: BLE001 - 导出失败应给出可诊断信息
+        logger.exception("统一导出失败：读取数据时异常")
+        raise HTTPException(status_code=500, detail=f"读取数据失败：{exc}") from exc
 
-    data = _build_workbook(favs, tracks, sectors)
+    try:
+        data = _build_workbook(favs, tracks, sectors)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("统一导出失败：组装 xlsx 时异常")
+        raise HTTPException(status_code=500, detail=f"生成 Excel 失败：{exc}") from exc
+
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

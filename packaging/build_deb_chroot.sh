@@ -175,9 +175,11 @@ else
     echo "    -> 复用构建 venv $VENV_IN"
 fi
 echo "    -> 校验/补齐构建 venv 依赖 ..."
+# 注意：openpyxl 用于统一导入导出（backup.py 生成多 sheet 的 xlsx），
+# 漏装会导致 PyInstaller 不收集它，信创 Linux 上点「统一导出」报 ModuleNotFoundError -> HTTP 500。
 "$VENV_IN/bin/pip" install \
     pyinstaller fastapi 'uvicorn[standard]' httpx pydantic pydantic-settings \
-    loguru python-multipart pycryptodome pywebview eval_type_backport
+    loguru python-multipart pycryptodome pywebview eval_type_backport openpyxl
 
 # 自检 3：用「构建实际使用的 venv Python」确认能 import gi，而不是系统
 # python3。这是之前漏掉的——自检2用系统 python3 通过了，但 venv Python

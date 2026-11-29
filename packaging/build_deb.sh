@@ -12,7 +12,7 @@
 #   python3 -m pip install --upgrade pip
 #   python3 -m pip install --user \
 #       pyinstaller fastapi "uvicorn[standard]" httpx pydantic pydantic-settings \
-#       loguru python-multipart pycryptodome pywebview eval_type_backport
+#       loguru python-multipart pycryptodome pywebview eval_type_backport openpyxl
 #
 # 用法：
 #   bash packaging/build_deb.sh
