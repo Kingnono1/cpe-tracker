@@ -9,9 +9,11 @@ from __future__ import annotations
 import csv
 import io
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.dependencies import RepoDep
 from app.schemas.api import (
@@ -23,6 +25,12 @@ from app.schemas.api import (
 )
 
 router = APIRouter(prefix="/favorites", tags=["favorites"])
+
+
+class ImportPathRequest(BaseModel):
+    """按本地绝对路径导入收藏 CSV 的请求体。"""
+
+    path: str
 
 # 收藏导出 CSV 表头：独立于轨迹 CSV，额外带备注 note 列，便于导入还原备注。
 _FAVORITE_HEADER = [
@@ -94,30 +102,12 @@ async def export_favorites(repo: RepoDep) -> StreamingResponse:
     )
 
 
-@router.post("/import", response_model=FavoriteListResponse, summary="导入收藏 CSV")
-async def import_favorites(
-    repo: RepoDep,
-    file: UploadFile = File(description="收藏导出的 CSV 文件"),
-) -> FavoriteListResponse:
-    """解析上传的收藏 CSV 并写入数据库，返回导入后的完整列表。
+async def _parse_favorite_csv(text: str, repo: RepoDep) -> int:
+    """解析收藏 CSV 文本并逐条落库，返回导入条数。
 
     与轨迹导入不同，收藏导入会落库（收藏本身就是持久化数据）。重复导入
     同一文件会新增记录（不做去重），如需去重请先清空或人工删除。
     """
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="文件为空")
-
-    text: str | None = None
-    for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
-        try:
-            text = raw.decode(enc)
-            break
-        except UnicodeDecodeError:
-            continue
-    if text is None:
-        raise HTTPException(status_code=400, detail="无法识别文件编码")
-
     imported = 0
     reader = csv.DictReader(io.StringIO(text))
     for row in reader:
@@ -149,9 +139,56 @@ async def import_favorites(
             "note": (row.get("note") or "").strip(),
         })
         imported += 1
+    return imported
 
+
+def _decode_csv(raw: bytes) -> str:
+    """按常见编码顺序解码 CSV 字节，失败则抛 400。"""
+    if not raw:
+        raise HTTPException(status_code=400, detail="文件为空")
+    for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    raise HTTPException(status_code=400, detail="无法识别文件编码")
+
+
+@router.post("/import", response_model=FavoriteListResponse, summary="导入收藏 CSV")
+async def import_favorites(
+    repo: RepoDep,
+    file: UploadFile = File(description="收藏导出的 CSV 文件"),
+) -> FavoriteListResponse:
+    """解析上传的收藏 CSV 并写入数据库，返回导入后的完整列表。"""
+    text = _decode_csv(await file.read())
+    imported = await _parse_favorite_csv(text, repo)
     if imported == 0:
         raise HTTPException(status_code=400, detail="未解析到有效收藏（检查 lon/lat 列）")
+    return FavoriteListResponse(items=await repo.list_favorites())
 
+
+@router.post("/import-path", response_model=FavoriteListResponse, summary="按本地路径导入收藏 CSV")
+async def import_favorites_by_path(
+    req: ImportPathRequest,
+    repo: RepoDep,
+) -> FavoriteListResponse:
+    """按本地绝对路径导入收藏 CSV，供桌面窗口模式使用。
+
+    WebKitGTK 后端不支持 <input type="file"> 触发文件选择框，桌面窗口下
+    前端改用 pywebview 的 OPEN_DIALOG 拿到路径后调用本接口，直接读本地文件。
+    解析与落库逻辑与 /import 一致。
+    """
+    path = (req.path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="缺少文件路径")
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"无法读取文件：{exc}") from exc
+
+    text = _decode_csv(raw)
+    imported = await _parse_favorite_csv(text, repo)
+    if imported == 0:
+        raise HTTPException(status_code=400, detail="未解析到有效收藏（检查 lon/lat 列）")
     return FavoriteListResponse(items=await repo.list_favorites())
 

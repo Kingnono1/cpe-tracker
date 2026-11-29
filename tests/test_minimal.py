@@ -454,4 +454,36 @@ def test_favorites_export_import_roundtrip(tmp_path):
     assert items[0]["pci"] == 246
 
 
+def test_favorites_import_path(tmp_path):
+    """按本地路径导入收藏 CSV（桌面窗口模式走原生对话框后按路径导入）。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1.favorites import router
 
+    # 先造一个收藏导出 CSV 文件写到磁盘
+    csv_path = tmp_path / "favs.csv"
+    csv_path.write_text(
+        "created_at,t,lon,lat,rsrp,sinr,pci,dist_m,note\n"
+        "2026-11-29T10:00:00,2026-11-29T10:00:00,118.8183,31.8746,-85,18,246,123.4,路口弱覆盖\n",
+        encoding="utf-8",
+    )
+
+    repo = SQLiteRepository(tmp_path / "fav.db")
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.state.repo = repo
+    client = TestClient(app)
+
+    r = client.post("/api/v1/favorites/import-path", json={"path": str(csv_path)})
+    assert r.status_code == 200
+    items = r.json()["items"]
+    assert len(items) == 1
+    assert items[0]["note"] == "路口弱覆盖"
+    assert items[0]["lon"] == 118.8183
+    assert items[0]["pci"] == 246
+
+    # 路径不存在时应返回 400
+    r_missing = client.post(
+        "/api/v1/favorites/import-path", json={"path": str(tmp_path / "nope.csv")}
+    )
+    assert r_missing.status_code == 400

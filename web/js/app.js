@@ -1581,7 +1581,7 @@
 
     // 收藏导出/导入 + 下滑栏折叠
     $('btnFavExport').addEventListener('click', exportFavorites);
-    $('btnFavImport').addEventListener('click', function () { $('favFile').click(); });
+    $('btnFavImport').addEventListener('click', importFavorites);
     $('favFile').addEventListener('change', function () {
       if (this.files && this.files[0]) importFavoritesFile(this.files[0]);
     });
@@ -2022,18 +2022,67 @@
     }
   }
 
-  /** 导出全部收藏为 CSV 下载。 */
-  function exportFavorites() {
-    var a = document.createElement('a');
-    a.href = BASE + '/favorites/export.csv';
-    a.download = 'favorites_export.csv';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    toast('已开始导出收藏 CSV', 'ok');
+  /** 导出全部收藏为 CSV。桌面窗口走系统「另存为」，浏览器回退下载。 */
+  async function exportFavorites() {
+    var btn = $('btnFavExport');
+    btn.disabled = true;
+    try {
+      var resp = await fetch(BASE + '/favorites/export.csv');
+      if (!resp.ok) {
+        var d = null;
+        try { d = await resp.json(); } catch (e) { /* 忽略 */ }
+        throw new Error((d && d.detail) ? String(d.detail) : ('HTTP ' + resp.status));
+      }
+      var text = await resp.text();
+      if (!text || text.trim() === '') {
+        toast('没有可导出的收藏', 'err');
+        return;
+      }
+      var stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      var filename = 'favorites_export_' + stamp + '.csv';
+      var mime = 'text/csv';
+      var target = await pickSaveTarget(filename, mime);
+      if (target.canceled) return;
+      var written = await writeExport(target, filename, mime, text);
+      toast(written ? '收藏已导出：' + written : '已开始导出收藏 CSV', 'ok');
+    } catch (e) {
+      toast((e && e.message) || '导出失败', 'err');
+    } finally {
+      btn.disabled = false;
+    }
   }
 
-  /** 选择收藏 CSV 文件并导入。 */
+  /** 选择收藏 CSV 文件并导入。桌面窗口走系统「打开」，浏览器回退文件框。 */
+  async function importFavorites() {
+    var api = window.pywebview && window.pywebview.api;
+    if (api && api.choose_open_path) {
+      var r = await api.choose_open_path(['CSV 文件 (*.csv)', '所有文件 (*.*)']);
+      if (!r || r.canceled) return;
+      if (!r.ok) { toast('打开失败：' + (r.error || '未知错误'), 'err'); return; }
+      await importFavoritesByPath(r.path);
+      return;
+    }
+    $('favFile').click();
+  }
+
+  /** 按本地路径导入收藏（桌面模式）。 */
+  async function importFavoritesByPath(path) {
+    if (!path) return;
+    var btn = $('btnFavImport');
+    btn.disabled = true;
+    try {
+      var d = await requestJson('POST', BASE + '/favorites/import-path', { path: path });
+      favoriteItems = (d && d.items) || [];
+      renderFavorites();
+      toast('导入成功，共 ' + favoriteItems.length + ' 条收藏', 'ok');
+    } catch (e) {
+      toast((e && e.message) || '导入失败', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /** 浏览器模式：读取选择的收藏 CSV 文件并导入。 */
   function importFavoritesFile(file) {
     if (!file) return;
     var fd = new FormData();
