@@ -237,6 +237,40 @@ class DesktopApi:
         path = result if isinstance(result, str) else result[0]
         return {"ok": True, "path": path}
 
+    def choose_open_path(self, file_types=None) -> dict[str, object]:
+        """弹出打开文件对话框，返回用户选择的文件路径。
+
+        用于桌面窗口下的「导入文件」：WebKitGTK 后端不支持 <input type="file">
+        触发原生文件选择框（点击无反应），这里改用 pywebview 的 OPEN_DIALOG，
+        前端拿到路径后再走「按路径导入」接口。
+
+        Args:
+            file_types: 可选，前端传入的字符串列表，形如
+                ["CSV 文件 (*.csv)", "所有文件 (*.*)"]
+                会转成 tuple 透传给 create_file_dialog。
+        """
+        try:
+            import webview
+
+            window = webview.windows[0] if webview.windows else None
+            if window is None:
+                return {"ok": False, "error": "窗口尚未就绪"}
+            if file_types:
+                # pywebview 的 file_types 是字符串元组，每个元素形如
+                # "描述 (*.ext1;*.ext2)"。前端 JSON 传过来是 list，转 tuple。
+                ft = tuple(str(x) for x in file_types)
+                result = window.create_file_dialog(webview.OPEN_DIALOG, file_types=ft)
+            else:
+                result = window.create_file_dialog(webview.OPEN_DIALOG)
+        except Exception as exc:  # noqa: BLE001 - 对话框异常不能中断导入
+            logger.exception("打开文件选择对话框失败")
+            return {"ok": False, "error": str(exc)}
+
+        if not result:
+            return {"ok": True, "canceled": True}
+        path = result if isinstance(result, str) else result[0]
+        return {"ok": True, "path": path}
+
     def choose_directory(self) -> dict[str, object]:
         """弹出目录选择对话框，返回用户选择的目录路径。
 

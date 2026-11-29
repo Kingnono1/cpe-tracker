@@ -28,6 +28,12 @@ router = APIRouter(prefix="/syslog", tags=["syslog"])
 class BookmarkRequest(BaseModel):
     """新增收藏。"""
 
+
+class ImportPathRequest(BaseModel):
+    """按本地路径导入 syslog 的请求体（桌面窗口模式，绕过 <input type="file">）。"""
+
+    path: str = Field(description="syslog 文件（.tar.gz/.tgz/.log/.txt）的本地绝对路径")
+
     event_id: int = Field(gt=0)
     note: str = ""
 
@@ -354,6 +360,29 @@ async def import_logs(
 
     batch_id = importer.start_import(target, file.filename, cleanup=True)
     return {"ok": True, "batch_id": batch_id, "name": file.filename}
+
+
+@router.post("/import-path", summary="按本地路径导入 syslog 压缩包或日志文件")
+async def import_logs_by_path(
+    req: ImportPathRequest,
+    importer: SyslogImporterDep,
+) -> dict:
+    """按本地绝对路径导入，供桌面窗口模式使用。
+
+    WebKitGTK 后端不支持 <input type="file"> 触发文件选择框，桌面窗口下
+    前端改用 pywebview 的 OPEN_DIALOG 拿到路径后调用本接口，直接读本地文件。
+    cleanup=False：这是用户自己选的文件，不能导入后删除。
+    """
+    path = (req.path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="缺少文件路径")
+
+    source = Path(path)
+    if not source.is_file():
+        raise HTTPException(status_code=400, detail=f"文件不存在：{path}")
+
+    batch_id = importer.start_import(source, source.name, cleanup=False)
+    return {"ok": True, "batch_id": batch_id, "name": source.name}
 
 
 @router.get("/batches", summary="日志批次列表")

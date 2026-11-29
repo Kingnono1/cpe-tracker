@@ -1111,6 +1111,41 @@
   }
 
   /**
+   * 导入 CSV 轨迹：桌面窗口走系统「打开」对话框（WebKitGTK 不支持
+   * <input type="file"> 弹框，点击会无反应），浏览器模式回退到文件选择框。
+   */
+  function importCsv() {
+    var api = window.pywebview && window.pywebview.api;
+    if (api && api.choose_open_path) {
+      api.choose_open_path(['CSV 文件 (*.csv)', '所有文件 (*.*)']).then(function (r) {
+        if (!r || r.canceled) return;
+        if (!r.ok) { toast('打开失败：' + (r.error || '未知错误'), 'err'); return; }
+        fetch(BASE + '/data/import-path', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: r.path })
+        })
+          .then(function (resp) { return resp.json(); })
+          .then(function (d) {
+            if (d && d.points && d.points.length) {
+              engine.setPoints(d.points);
+              engine.fitPoints();
+              state.lastPt = d.points[d.points.length - 1];
+              state.totalDist = 0;
+              updateEmpty();
+              toast('已导入 ' + d.total + ' 个轨迹点', 'ok');
+            } else {
+              toast('未解析到有效数据', 'err');
+            }
+          })
+          .catch(function () { toast('导入失败', 'err'); });
+      }).catch(function () { toast('打开失败', 'err'); });
+      return;
+    }
+    $('csvFile').click();
+  }
+
+  /**
    * 选保存位置：桌面窗口走系统「另存为」，浏览器走文件保存选择器，
    * 都不支持时退回普通下载。
    */
@@ -1450,7 +1485,7 @@
       updateEmpty();
     });
 
-    $('btnImport').addEventListener('click', function () { $('csvFile').click(); });
+    $('btnImport').addEventListener('click', importCsv);
     $('csvFile').addEventListener('change', function () {
       var f = this.files && this.files[0];
       if (!f) return;

@@ -920,7 +920,42 @@
      ================================================================ */
   function triggerImport() {
     if (state.importing) return;
+    var desktopApi = window.pywebview && window.pywebview.api;
+    if (desktopApi && desktopApi.choose_open_path) {
+      desktopApi.choose_open_path(['日志包 (*.gz;*.tgz;*.tar;*.log;*.txt)', '所有文件 (*.*)']).then(function (r) {
+        if (!r || r.canceled) return;
+        if (!r.ok) { toast('打开失败：' + (r.error || '未知错误'), 'err'); return; }
+        startImportByPath(r.path);
+      }).catch(function () { toast('打开失败', 'err'); });
+      return;
+    }
     $('logFile').click();
+  }
+
+  function startImportByPath(path) {
+    if (!path || state.importing) return;
+    setImporting(true);
+    $('logProgressWrap').hidden = false;
+    $('logProgress').style.width = '2%';
+    var name = (path || '').split('/').pop().split('\\').pop() || path;
+    setImportStatus('正在导入 ' + name + '…', '');
+
+    api('/import-path', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: path })
+    })
+      .then(function (d) {
+        if (!d || !d.batch_id) throw new Error('服务端没有返回批次号');
+        setImportStatus('已提交，正在解析…', '');
+        pollImport(d.batch_id);
+      })
+      .catch(function (e) {
+        setImporting(false);
+        $('logProgressWrap').hidden = true;
+        setImportStatus('导入失败: ' + e.message, 'err');
+        toast('导入失败: ' + e.message, 'err');
+      });
   }
 
   function uploadFile(file) {

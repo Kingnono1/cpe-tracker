@@ -5,14 +5,22 @@ from __future__ import annotations
 import csv
 import io
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.dependencies import CollectorDep, RepoDep, SettingsDep
 from app.models.track import CSV_HEADER
 from app.repositories.csv_repo import CSVRepository
 from app.schemas.api import HistoryResponse
+
+
+class ImportPathRequest(BaseModel):
+    """按本地路径导入 CSV 的请求体（桌面窗口模式，绕过 <input type="file">）。"""
+
+    path: str = Field(description="CSV 文件的本地绝对路径")
 
 router = APIRouter(prefix="/data", tags=["data"])
 
@@ -131,6 +139,42 @@ async def import_csv(file: UploadFile = File(description="CSV 文件")) -> Histo
         HTTPException: 文件为空或编码无法识别。
     """
     raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="文件为空")
+
+    text: str | None = None
+    for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise HTTPException(status_code=400, detail="无法识别文件编码")
+
+    points = CSVRepository.parse(text)
+    if not points:
+        raise HTTPException(status_code=400, detail="未解析到有效数据（检查列名是否匹配）")
+
+    return HistoryResponse(total=len(points), points=points)
+
+
+@router.post("/import-path", response_model=HistoryResponse, summary="按本地路径导入 CSV 轨迹")
+async def import_csv_by_path(req: ImportPathRequest) -> HistoryResponse:
+    """按本地绝对路径解析 CSV 并返回轨迹点，供桌面窗口模式导入。
+
+    WebKitGTK 后端不支持 <input type="file"> 触发文件选择框，桌面窗口下
+    前端改用 pywebview 的 OPEN_DIALOG 拿到路径后调用本接口，直接读本地文件。
+    解析逻辑与 /import 一致，只解析不落库。
+    """
+    path = (req.path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="缺少文件路径")
+
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"无法读取文件：{exc}") from exc
     if not raw:
         raise HTTPException(status_code=400, detail="文件为空")
 
