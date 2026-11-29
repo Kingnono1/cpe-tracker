@@ -12,8 +12,14 @@
 #   - 失败时自动清理 chroot 挂载点，不残留
 #
 # 可选环境变量：
-#   DEBIAN_MIRROR   debootstrap 镜像（国内可换 http://mirrors.tuna.tsinghua.edu.cn/debian）
-#   SKIP_APT_UPDATE 置 1 跳过 chroot 内 apt update（依赖已装好的重复打包加速）
+#   DEBIAN_MIRROR                   debootstrap 镜像（默认已指向 archive.debian.org）
+#   DEBIAN_ARCHIVE_MIRROR           chroot 内 apt 主源（默认 archive.debian.org/debian）
+#   DEBIAN_ARCHIVE_SECURITY_MIRROR  chroot 内 security 源（默认 archive.debian.org/debian-security）
+#   SKIP_APT_UPDATE                 置 1 跳过 chroot 内 apt update（依赖已装好的重复打包加速）
+#
+# 重要：麒麟桌面 V10 的 glibc 是 2.31，必须用 Debian 11 (bullseye) 构建；
+# 而 bullseye 已于 2026-08-31 EOL，包转入 archive.debian.org。本脚本已
+# 自动使用 archive 源，无需手动干预。
 
 set -euo pipefail
 
@@ -21,7 +27,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(tr -d '\r' < "$ROOT/VERSION" | head -n1)"
 ARCH="$(dpkg --print-architecture)"
 CHROOT="/srv/chroot-debian11"
-MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
+# bullseye 已 EOL（2026-08-31），debootstrap 也必须从 archive 拉，否则拉不到。
+MIRROR="${DEBIAN_MIRROR:-http://archive.debian.org/debian}"
 OUT="$ROOT/../release"
 SRC_IN="/opt/cpe-src"
 VENV_IN="/opt/cpe-venv"
@@ -53,12 +60,24 @@ else
     echo "[2/6] chroot 已存在，复用 $CHROOT"
 fi
 
-# 写死 chroot 的 apt 源：Debian 11 已 EOL，bullseye-security 已归档（404），
-# 只保留 main + updates，避免装依赖时拉 security 源报 404。
-echo "[2.5/6] 配置 chroot apt 源（国内镜像，剔除已归档的 security 源）..."
+# 写死 chroot 的 apt 源。
+# 关键：Debian 11 bullseye 已于 2026-08-31 EOL，其包已从常规镜像撤下、转入
+# archive.debian.org。若继续用 mirrors.tuna 的 bullseye 常规源，apt update
+# 会 404/403，导致 GTK/WebKit 图形运行时装不上，PyInstaller 收集不到库，
+# 最终产出 16MB 的缺库坏包（v2.13.0 的教训）。
+#
+# 特别地，libwebkit2gtk-4.0-37 / gir1.2-webkit2-4.0 的 bullseye 版本标记为
+# [security]，实际文件在 bullseye-security 源里（不在 main），EOL 后该源也
+# 转到了 archive.debian.org/debian-security。这里必须同时配 security 源，
+# 否则 webkit 永远装不上。
+#
+# 统一用 [trusted=yes] 跳过 EOL 后已过期的 Release 签名校验（否则 apt 报
+# EXPKEYSIG 拒绝安装）。
+echo "[2.5/6] 配置 chroot apt 源（bullseye 已 EOL，改用 archive.debian.org）..."
 sudo tee "$CHROOT/etc/apt/sources.list" > /dev/null <<EOF
-deb ${DEBIAN_APT_MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/debian} bullseye main
-deb ${DEBIAN_APT_MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/debian} bullseye-updates main
+deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-http://archive.debian.org/debian} bullseye main
+deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-http://archive.debian.org/debian} bullseye-updates main
+deb [trusted=yes] ${DEBIAN_ARCHIVE_SECURITY_MIRROR:-http://archive.debian.org/debian-security} bullseye-security main
 EOF
 # pip 也走国内镜像
 sudo mkdir -p "$CHROOT/root/.pip"
@@ -100,6 +119,34 @@ apt-get install -y --no-install-recommends \
     libgirepository-1.0-1 \
     librsvg2-2 librsvg2-common \
     libnotify4 zenity
+
+# 关键自检：GTK/WebKit/GI 图形运行时必须真实存在于 chroot，
+# 否则 PyInstaller 收集不到，会产出 16MB 的缺库坏包（v2.13.0 的教训）。
+echo "    -> 自检图形运行时 ..."
+MISSING_GFX=0
+for _so in /usr/lib/x86_64-linux-gnu/libgtk-3.so.0 \
+           /usr/lib/x86_64-linux-gnu/libgdk-3.so.0 \
+           /usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.0.so.37 \
+           /usr/lib/x86_64-linux-gnu/libgirepository-1.0.so.1 \
+           /usr/lib/x86_64-linux-gnu/librsvg-2.so.2 \
+           /usr/lib/x86_64-linux-gnu/girepository-1.0/Gtk-3.0.typelib \
+           /usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit2-4.0.typelib; do
+    if [ -e "$_so" ]; then
+        echo "      [ OK ] $_so"
+    else
+        echo "      [MISS] $_so"
+        MISSING_GFX=1
+    fi
+done
+if [ "$MISSING_GFX" -ne 0 ]; then
+    echo ""
+    echo "  [ERR] chroot 内图形运行时缺失！这会导致 PyInstaller 收集不到 GTK/WebKit 库，"
+    echo "        产出缺库坏包。请检查 apt 源是否正确指向 archive.debian.org（bullseye 已 EOL）。"
+    echo "        若首次拉取 chroot 后源仍不生效，请删除旧 chroot 重新构建："
+    echo "          sudo rm -rf /srv/chroot-debian11"
+    echo "        然后重新运行本脚本。"
+    exit 1
+fi
 
 # 独立 venv 装 PyInstaller 及项目依赖。
 # venv 存在也强制跑一次 pip install：pip 会跳过已满足的包（成本低），
