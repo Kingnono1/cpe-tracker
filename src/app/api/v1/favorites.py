@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from app.dependencies import RepoDep
@@ -24,15 +25,40 @@ from app.schemas.api import (
     OkResponse,
 )
 
+# openpyxl 用于收藏的 xlsx 导入导出；缺包时降级为友好报错。
+try:
+    from openpyxl import Workbook, load_workbook
+except ImportError:  # noqa: BLE001
+    Workbook = None  # type: ignore[assignment]
+    load_workbook = None  # type: ignore[assignment]
+
 router = APIRouter(prefix="/favorites", tags=["favorites"])
+
+logger = logging.getLogger(__name__)
 
 
 class ImportPathRequest(BaseModel):
-    """按本地绝对路径导入收藏 CSV 的请求体。"""
+    """按本地绝对路径导入收藏文件的请求体。"""
 
     path: str
 
-# 收藏导出 CSV 表头：独立于轨迹 CSV，额外带备注 note 列，便于导入还原备注。
+
+class ExportRequest(BaseModel):
+    """按前端「当前收藏列表」导出收藏的请求体。"""
+
+    format: str = "xlsx"
+    items: list[dict] = []
+
+
+class ExportPathRequest(BaseModel):
+    """桌面窗口模式按本地路径导出收藏的请求体。"""
+
+    path: str
+    format: str = "xlsx"
+    items: list[dict] = []
+
+
+# 收藏导出表头：独立于轨迹 CSV，额外带备注 note 列，便于导入还原备注。
 _FAVORITE_HEADER = [
     "created_at", "t", "lon", "lat", "rsrp", "sinr", "pci", "dist_m", "note",
 ]
@@ -102,13 +128,9 @@ async def export_favorites(repo: RepoDep) -> StreamingResponse:
     )
 
 
-async def _parse_favorite_csv(text: str, repo: RepoDep) -> int:
-    """解析收藏 CSV 文本并逐条落库，返回导入条数。
-
-    与轨迹导入不同，收藏导入会落库（收藏本身就是持久化数据）。重复导入
-    同一文件会新增记录（不做去重），如需去重请先清空或人工删除。
-    """
-    imported = 0
+def _parse_favorite_rows(text: str) -> list[dict]:
+    """解析收藏 CSV 文本，返回收藏字典列表（不落库）。"""
+    items: list[dict] = []
     reader = csv.DictReader(io.StringIO(text))
     for row in reader:
         try:
@@ -128,7 +150,7 @@ async def _parse_favorite_csv(text: str, repo: RepoDep) -> int:
             n = _num(key)
             return int(n) if n is not None else None
 
-        await repo.add_favorite({
+        items.append({
             "t": (row.get("t") or "").strip() or None,
             "lon": lon,
             "lat": lat,
@@ -138,8 +160,7 @@ async def _parse_favorite_csv(text: str, repo: RepoDep) -> int:
             "dist_m": _num("dist_m"),
             "note": (row.get("note") or "").strip(),
         })
-        imported += 1
-    return imported
+    return items
 
 
 def _decode_csv(raw: bytes) -> str:
@@ -154,29 +175,126 @@ def _decode_csv(raw: bytes) -> str:
     raise HTTPException(status_code=400, detail="无法识别文件编码")
 
 
-@router.post("/import", response_model=FavoriteListResponse, summary="导入收藏 CSV")
+def _fav_row(f: dict) -> list[object]:
+    """把收藏字典转成表头顺序的一行。"""
+    return [
+        f.get("created_at", ""),
+        f.get("t") or "",
+        f.get("lon", ""),
+        f.get("lat", ""),
+        "" if f.get("rsrp") is None else f["rsrp"],
+        "" if f.get("sinr") is None else f["sinr"],
+        "" if f.get("pci") is None else f["pci"],
+        "" if f.get("dist_m") is None else f["dist_m"],
+        f.get("note", ""),
+    ]
+
+
+def _build_fav_csv(items: list[dict]) -> str:
+    """把收藏列表组装成 CSV 文本。"""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(_FAVORITE_HEADER)
+    for f in items:
+        w.writerow(_fav_row(f))
+    return buf.getvalue()
+
+
+def _build_fav_xlsx(items: list[dict]) -> bytes:
+    """把收藏列表组装成单 sheet 的 xlsx 字节流。"""
+    if Workbook is None:
+        raise RuntimeError("缺少 openpyxl 依赖，无法生成 Excel 文件")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "收藏"
+    ws.append(_FAVORITE_HEADER)
+    for f in items:
+        ws.append(_fav_row(f))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _parse_fav_xlsx(data: bytes) -> list[dict]:
+    """解析收藏 xlsx，返回收藏字典列表。"""
+    if load_workbook is None:
+        raise RuntimeError("缺少 openpyxl 依赖，无法解析 Excel 文件")
+    wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    ws = wb.worksheets[0]
+    rows = ws.iter_rows(values_only=True)
+    try:
+        header = [str(h) if h is not None else "" for h in next(rows)]
+    except StopIteration:
+        return []
+    items: list[dict] = []
+    for row in rows:
+        if row is None:
+            continue
+        rec = dict(zip(header, row))
+        try:
+            lon = float(rec.get("lon"))
+            lat = float(rec.get("lat"))
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        def _num(key: str) -> float | None:
+            v = rec.get(key)
+            if v in (None, ""):
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        items.append({
+            "t": (str(rec.get("t") or "").strip()) or None,
+            "lon": lon,
+            "lat": lat,
+            "rsrp": _num("rsrp"),
+            "sinr": _num("sinr"),
+            "pci": int(_num("pci")) if _num("pci") is not None else None,
+            "dist_m": _num("dist_m"),
+            "note": (str(rec.get("note") or "").strip()),
+        })
+    return items
+
+
+def _parse_fav_bytes(data: bytes) -> list[dict]:
+    """按文件内容自动识别 csv / xlsx 并解析为收藏字典列表。"""
+    if not data:
+        raise HTTPException(status_code=400, detail="文件为空")
+    if data[:2] == b"PK":
+        return _parse_fav_xlsx(data)
+    return _parse_favorite_rows(_decode_csv(data))
+
+
+@router.post("/import", response_model=FavoriteListResponse, summary="导入收藏（自动识别 CSV/xlsx）")
 async def import_favorites(
     repo: RepoDep,
-    file: UploadFile = File(description="收藏导出的 CSV 文件"),
+    file: UploadFile = File(description="收藏导出的 CSV 或 xlsx 文件"),
 ) -> FavoriteListResponse:
-    """解析上传的收藏 CSV 并写入数据库，返回导入后的完整列表。"""
-    text = _decode_csv(await file.read())
-    imported = await _parse_favorite_csv(text, repo)
-    if imported == 0:
+    """解析上传的收藏文件并写入数据库，返回导入后的完整列表。
+
+    按文件内容自动识别 CSV / xlsx。
+    """
+    items = _parse_fav_bytes(await file.read())
+    if not items:
         raise HTTPException(status_code=400, detail="未解析到有效收藏（检查 lon/lat 列）")
+    for item in items:
+        await repo.add_favorite(item)
     return FavoriteListResponse(items=await repo.list_favorites())
 
 
-@router.post("/import-path", response_model=FavoriteListResponse, summary="按本地路径导入收藏 CSV")
+@router.post("/import-path", response_model=FavoriteListResponse, summary="按本地路径导入收藏（自动识别 CSV/xlsx）")
 async def import_favorites_by_path(
     req: ImportPathRequest,
     repo: RepoDep,
 ) -> FavoriteListResponse:
-    """按本地绝对路径导入收藏 CSV，供桌面窗口模式使用。
+    """按本地绝对路径导入收藏文件，供桌面窗口模式使用。
 
     WebKitGTK 后端不支持 <input type="file"> 触发文件选择框，桌面窗口下
     前端改用 pywebview 的 OPEN_DIALOG 拿到路径后调用本接口，直接读本地文件。
-    解析与落库逻辑与 /import 一致。
+    解析与落库逻辑与 /import 一致，自动识别 CSV / xlsx。
     """
     path = (req.path or "").strip()
     if not path:
@@ -186,9 +304,59 @@ async def import_favorites_by_path(
     except OSError as exc:
         raise HTTPException(status_code=400, detail=f"无法读取文件：{exc}") from exc
 
-    text = _decode_csv(raw)
-    imported = await _parse_favorite_csv(text, repo)
-    if imported == 0:
+    items = _parse_fav_bytes(raw)
+    if not items:
         raise HTTPException(status_code=400, detail="未解析到有效收藏（检查 lon/lat 列）")
+    for item in items:
+        await repo.add_favorite(item)
     return FavoriteListResponse(items=await repo.list_favorites())
+
+
+@router.post("/export", summary="导出收藏（前端传当前列表，xlsx/csv）")
+async def export_favorites_data(req: ExportRequest) -> Response:
+    """把前端「当前收藏列表」导出为 xlsx（默认）或 csv。"""
+    fmt = (req.format or "xlsx").strip().lower()
+    try:
+        if fmt == "csv":
+            data = _build_fav_csv(req.items).encode("utf-8-sig")
+            media = "text/csv; charset=utf-8"
+            filename = "favorites_export.csv"
+        else:
+            data = _build_fav_xlsx(req.items)
+            media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            filename = "favorites_export.xlsx"
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("收藏导出失败")
+        raise HTTPException(status_code=500, detail=f"生成文件失败：{exc}") from exc
+
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/export-path", summary="按本地路径导出收藏（桌面窗口模式，xlsx/csv）")
+async def export_favorites_by_path(req: ExportPathRequest) -> dict:
+    """把前端「当前收藏列表」直接写到选定路径（xlsx/csv）。"""
+    path = (req.path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="缺少保存路径")
+
+    fmt = (req.format or "xlsx").strip().lower()
+    try:
+        if fmt == "csv":
+            data = _build_fav_csv(req.items).encode("utf-8-sig")
+        else:
+            data = _build_fav_xlsx(req.items)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("收藏导出失败")
+        raise HTTPException(status_code=500, detail=f"生成文件失败：{exc}") from exc
+
+    try:
+        Path(path).write_bytes(data)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"写入文件失败：{exc}") from exc
+
+    return {"ok": True, "path": path, "format": fmt, "count": len(req.items)}
 

@@ -558,28 +558,31 @@ def test_backup_export_import_endpoints(tmp_path):
     from app.api.v1.backup import router as backup_router
 
     repo = SQLiteRepository(tmp_path / "bk.db")
-    asyncio.run(
-        repo.add_favorite({"t": None, "lon": 118.8183, "lat": 31.8746, "note": "路口"})
-    )
-    asyncio.run(
-        repo.save_sector(
-            {"name": "", "lon": 118.8183, "lat": 31.8746, "azimuth": 0, "angle": 65, "radius_m": 500}
-        )
-    )
 
     app = FastAPI()
     app.include_router(backup_router, prefix="/api/v1")
     app.state.repo = repo
 
-    # 用假 collector 提供 flush_pending 与状态
-    class _FakeCollector:
-        async def flush_pending(self):
-            return None
-
-    app.state.collector = _FakeCollector()
-
     client = TestClient(app)
-    r = client.get("/api/v1/backup/export.xlsx")
+
+    # 导出改为前端把「当前页面数据」通过请求体传给后端，这里模拟前端提交：
+    # 收藏 1 条、轨迹 1 点、扇区 1 个。
+    payload = {
+        "favorites": [
+            {"t": None, "lon": 118.8183, "lat": 31.8746, "rsrp": -98, "sinr": 12,
+             "pci": 100, "dist_m": 123.4, "note": "路口"}
+        ],
+        "tracks": [
+            {"t": "2026-11-30 00:00:00", "lon": 118.8183, "lat": 31.8746, "alt": 12,
+             "pci": 100, "freq": "1880", "rsrp": -98, "sinr": 12, "rsrq": -10,
+             "rssi": -60, "acc": 3, "valid": True, "gap": False,
+             "sid": "s1", "sn": "sn1", "crs": "wgs84"}
+        ],
+        "sectors": [
+            {"name": "", "lon": 118.8183, "lat": 31.8746, "azimuth": 0, "angle": 65, "radiusM": 500}
+        ],
+    }
+    r = client.post("/api/v1/backup/export", json=payload)
     assert r.status_code == 200
     assert r.headers["content-type"].startswith(
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -599,6 +602,60 @@ def test_backup_export_import_endpoints(tmp_path):
     assert r2.status_code == 200
     body = r2.json()
     assert body["favorites"] >= 1
+    assert body["sector_count"] >= 1
+    assert len(asyncio.run(repo2.list_favorites())) >= 1
+    assert len(asyncio.run(repo2.list_sectors())) >= 1
+
+
+def test_backup_csv_export_import_roundtrip(tmp_path):
+    """统一备份 CSV 导出 -> 导入自动识别还原（kind 列区分三类数据）。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.v1.backup import router as backup_router
+
+    payload = {
+        "format": "csv",
+        "favorites": [
+            {"t": None, "lon": 118.8183, "lat": 31.8746, "rsrp": -98, "sinr": 12,
+             "pci": 100, "dist_m": 123.4, "note": "路口"}
+        ],
+        "tracks": [
+            {"t": "2026-11-30 00:00:00", "lon": 118.8183, "lat": 31.8746, "alt": 12,
+             "pci": 100, "freq": "1880", "rsrp": -98, "sinr": 12, "rsrq": -10,
+             "rssi": -60, "acc": 3, "valid": True, "gap": False,
+             "sid": "s1", "sn": "sn1", "crs": "wgs84"}
+        ],
+        "sectors": [
+            {"name": "", "lon": 118.8183, "lat": 31.8746, "azimuth": 0, "angle": 65, "radiusM": 500}
+        ],
+    }
+
+    app = FastAPI()
+    app.include_router(backup_router, prefix="/api/v1")
+    repo = SQLiteRepository(tmp_path / "bk.db")
+    app.state.repo = repo
+    client = TestClient(app)
+
+    r = client.post("/api/v1/backup/export", json=payload)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+
+    # 把 CSV 落盘再按路径导入（自动识别 csv）
+    csv_path = tmp_path / "backup.csv"
+    csv_path.write_bytes(r.content)
+
+    repo2 = SQLiteRepository(tmp_path / "bk2.db")
+    app2 = FastAPI()
+    app2.include_router(backup_router, prefix="/api/v1")
+    app2.state.repo = repo2
+    client2 = TestClient(app2)
+
+    r2 = client2.post("/api/v1/backup/import-path", json={"path": str(csv_path)})
+    assert r2.status_code == 200
+    body = r2.json()
+    assert body["favorites"] >= 1
+    assert body["track_count"] >= 1
     assert body["sector_count"] >= 1
     assert len(asyncio.run(repo2.list_favorites())) >= 1
     assert len(asyncio.run(repo2.list_sectors())) >= 1

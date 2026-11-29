@@ -1179,7 +1179,7 @@
   function importCsv() {
     var api = window.pywebview && window.pywebview.api;
     if (api && api.choose_open_path) {
-      api.choose_open_path(['CSV 文件 (*.csv)', '所有文件 (*.*)']).then(function (r) {
+      api.choose_open_path(['轨迹文件 (*.csv, *.xlsx)', '所有文件 (*.*)']).then(function (r) {
         if (!r || r.canceled) return;
         if (!r.ok) { toast('打开失败：' + (r.error || '未知错误'), 'err'); return; }
         fetch(BASE + '/data/import-path', {
@@ -1568,18 +1568,50 @@
     });
 
     $('btnExport').addEventListener('click', async function () {
-      // 导出「地图上当前显示的点」，画布被清空后即为空
+      // 导出「地图上当前显示的点」，画布被清空后即为空；默认 xlsx，按后缀可切 csv
       var pts = engine.points.slice();
       if (!pts.length) {
         toast('没有可导出的轨迹点', 'err');
         return;
       }
+      var api = window.pywebview && window.pywebview.api;
+      var filename = 'track_export.xlsx';
+      var body = {
+        points: pts.map(function (p) {
+          return {
+            t: p.t, lon: p.lon, lat: p.lat, alt: p.alt, pci: p.pci, freq: p.freq,
+            rsrp: p.rsrp, sinr: p.sinr, rsrq: p.rsrq, rssi: p.rssi, acc: p.acc,
+            valid: p.valid, gap: p.gap, sid: p.sid, sn: p.sn, crs: p.crs
+          };
+        })
+      };
       try {
-        var target = await pickSaveTarget('track_export.csv', 'text/csv');
-        if (target.canceled) return;
-        var text = buildCsv(pts);
-        var saved = await writeExport(target, 'track_export.csv', 'text/csv', text);
-        toast(saved ? '已导出：' + saved : '已导出 CSV · ' + pts.length + ' 个点', 'ok');
+        if (api && api.choose_save_path) {
+          var r = await api.choose_save_path(filename);
+          if (!r || r.canceled) return;
+          if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
+          var d = await postJson(BASE + '/data/export-path', {
+            path: r.path,
+            format: fmtFromName(r.path),
+            points: body.points
+          });
+          toast('已导出：' + (d && d.path ? d.path : r.path), 'ok');
+          return;
+        }
+        var resp = await fetch(BASE + '/data/export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ format: 'xlsx', points: body.points })
+        });
+        if (!resp.ok) throw new Error('导出失败 HTTP ' + resp.status);
+        var blob = await resp.blob();
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        toast('已导出轨迹 ' + pts.length + ' 点', 'ok');
       } catch (e) {
         toast((e && e.message) || '导出失败', 'err');
       }
@@ -2107,10 +2139,40 @@
   /* ================================================================
      统一导入导出（收藏 + 轨迹 + 扇区 → 一个 xlsx）
      ================================================================ */
+  // 根据文件名后缀判断导出格式：.csv → csv，其余（默认 .xlsx）→ xlsx
+  function fmtFromName(name) {
+    return /\.csv$/i.test(name || '') ? 'csv' : 'xlsx';
+  }
+
   async function exportBackup() {
     var btn = $('btnBackupExport');
     btn.disabled = true;
     var api = window.pywebview && window.pywebview.api;
+
+    // 导出的是「当前地图上正在显示」的三份数据，而非后端数据库里的历史：
+    // 轨迹 = engine.points，收藏 = favoriteItems，扇区 = engine.sectors。
+    var payload = {
+      tracks: engine.points.map(function (p) {
+        return {
+          t: p.t, lon: p.lon, lat: p.lat, alt: p.alt, pci: p.pci, freq: p.freq,
+          rsrp: p.rsrp, sinr: p.sinr, rsrq: p.rsrq, rssi: p.rssi, acc: p.acc,
+          valid: p.valid, gap: p.gap, sid: p.sid, sn: p.sn, crs: p.crs
+        };
+      }),
+      favorites: favoriteItems.map(function (f) {
+        return {
+          created_at: f.created_at, t: f.t, lon: f.lon, lat: f.lat,
+          rsrp: f.rsrp, sinr: f.sinr, pci: f.pci, dist_m: f.dist_m, note: f.note
+        };
+      }),
+      sectors: (engine.sectors || []).map(function (s) {
+        return {
+          name: s.name || '', lon: s.lon, lat: s.lat,
+          azimuth: s.azimuth, angle: s.angle, radiusM: s.radiusM
+        };
+      })
+    };
+
     try {
       var stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       var filename = 'cpe_backup_' + stamp + '.xlsx';
@@ -2121,13 +2183,28 @@
         var r = await api.choose_save_path(filename);
         if (!r || r.canceled) return;
         if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
-        var d = await postJson(BASE + '/backup/export-path', { path: r.path });
+        var d = await postJson(BASE + '/backup/export-path', {
+          path: r.path,
+          format: fmtFromName(r.path),
+          favorites: payload.favorites,
+          tracks: payload.tracks,
+          sectors: payload.sectors
+        });
         toast('已导出：' + (d && d.path ? d.path : r.path), 'ok');
         return;
       }
 
-      // 浏览器环境：直接下载
-      var resp = await fetch(BASE + '/backup/export.xlsx');
+      // 浏览器环境：POST 同样带前端数据，后端返回字节流再下载
+      var resp = await fetch(BASE + '/backup/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          format: 'xlsx',
+          favorites: payload.favorites,
+          tracks: payload.tracks,
+          sectors: payload.sectors
+        })
+      });
       if (!resp.ok) {
         var ed = null;
         try { ed = await resp.json(); } catch (e) { /* 忽略 */ }
@@ -2140,7 +2217,7 @@
       document.body.appendChild(a); a.click();
       document.body.removeChild(a);
       setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
-      toast('已导出统一备份 xlsx', 'ok');
+      toast('已导出统一备份', 'ok');
     } catch (e) {
       toast((e && e.message) || '导出失败', 'err');
     } finally {
@@ -2177,7 +2254,7 @@
     btn.disabled = true;
     try {
       if (api && api.choose_open_path) {
-        var r = await api.choose_open_path(['Excel 文件 (*.xlsx)', '所有文件 (*.*)']);
+        var r = await api.choose_open_path(['备份文件 (*.xlsx, *.csv)', '所有文件 (*.*)']);
         if (!r || r.canceled) return;
         if (!r.ok) throw new Error(r.error || '打开失败');
         var d = await postJson(BASE + '/backup/import-path', { path: r.path });
@@ -2252,29 +2329,46 @@
     }
   }
 
-  /** 导出全部收藏为 CSV。桌面窗口走系统「另存为」，浏览器回退下载。 */
+  /** 导出当前收藏列表，默认 xlsx，按后缀可切 csv。 */
   async function exportFavorites() {
     var btn = $('btnFavExport');
     btn.disabled = true;
+    var api = window.pywebview && window.pywebview.api;
+    var items = favoriteItems.map(function (f) {
+      return {
+        created_at: f.created_at, t: f.t, lon: f.lon, lat: f.lat,
+        rsrp: f.rsrp, sinr: f.sinr, pci: f.pci, dist_m: f.dist_m, note: f.note
+      };
+    });
     try {
-      var resp = await fetch(BASE + '/favorites/export.csv');
-      if (!resp.ok) {
-        var d = null;
-        try { d = await resp.json(); } catch (e) { /* 忽略 */ }
-        throw new Error((d && d.detail) ? String(d.detail) : ('HTTP ' + resp.status));
-      }
-      var text = await resp.text();
-      if (!text || text.trim() === '') {
-        toast('没有可导出的收藏', 'err');
+      var stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      var filename = 'favorites_export_' + stamp + '.xlsx';
+      if (api && api.choose_save_path) {
+        var r = await api.choose_save_path(filename);
+        if (!r || r.canceled) return;
+        if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
+        var d = await postJson(BASE + '/favorites/export-path', {
+          path: r.path,
+          format: fmtFromName(r.path),
+          items: items
+        });
+        toast('已导出：' + (d && d.path ? d.path : r.path), 'ok');
         return;
       }
-      var stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      var filename = 'favorites_export_' + stamp + '.csv';
-      var mime = 'text/csv';
-      var target = await pickSaveTarget(filename, mime);
-      if (target.canceled) return;
-      var written = await writeExport(target, filename, mime, text);
-      toast(written ? '收藏已导出：' + written : '已开始导出收藏 CSV', 'ok');
+      var resp = await fetch(BASE + '/favorites/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ format: 'xlsx', items: items })
+      });
+      if (!resp.ok) throw new Error('导出失败 HTTP ' + resp.status);
+      var blob = await resp.blob();
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      toast('收藏已导出', 'ok');
     } catch (e) {
       toast((e && e.message) || '导出失败', 'err');
     } finally {
@@ -2282,11 +2376,11 @@
     }
   }
 
-  /** 选择收藏 CSV 文件并导入。桌面窗口走系统「打开」，浏览器回退文件框。 */
+  /** 选择收藏文件（CSV/xlsx）并导入。桌面窗口走系统「打开」，浏览器回退文件框。 */
   async function importFavorites() {
     var api = window.pywebview && window.pywebview.api;
     if (api && api.choose_open_path) {
-      var r = await api.choose_open_path(['CSV 文件 (*.csv)', '所有文件 (*.*)']);
+      var r = await api.choose_open_path(['收藏文件 (*.csv, *.xlsx)', '所有文件 (*.*)']);
       if (!r || r.canceled) return;
       if (!r.ok) { toast('打开失败：' + (r.error || '未知错误'), 'err'); return; }
       await importFavoritesByPath(r.path);
