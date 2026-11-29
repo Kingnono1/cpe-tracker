@@ -7,15 +7,103 @@
   <title>CPE 实时路测轨迹追踪系统</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261130a" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261130b" />
 </head>
 
 <body>
 
+  <!-- 内联 SVG 图标 sprite：替代彩色 emoji，避免银河麒麟等系统缺 emoji 字体导致图标不显示 -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-satellite" viewBox="0 0 24 24">
+      <path d="M4 13l7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M8 11l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M2 19l3-3M16 5l3-3M13 8l3-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="17" cy="7" r="1.4" fill="currentColor"/>
+      <circle cx="7" cy="17" r="1.4" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-map" viewBox="0 0 24 24">
+      <path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+      <path d="M9 4v14M15 6v14" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24">
+      <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-save" viewBox="0 0 24 24">
+      <path d="M5 3h11l3 3v15H5V3z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+      <path d="M8 3v5h7V3M8 21v-7h8v7" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24">
+      <path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/>
+      <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" stroke="currentColor" stroke-width="2" fill="none"/>
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-box" viewBox="0 0 24 24">
+      <path d="M12 3l8 4v10l-8 4-8-4V7l8-4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+      <path d="M4 7l8 4 8-4M12 11v10" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 3v12M7 11l5 5 5-5M4 20h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24">
+      <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24">
+      <path d="M12 5v14M19 12l-7 7-7-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-locate" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="7" stroke="currentColor" stroke-width="2" fill="none"/>
+      <circle cx="12" cy="12" r="2" fill="currentColor"/>
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24">
+      <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24">
+      <path d="M4 7l8-4 8 4-8 4-8-4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+      <path d="M4 12l8 4 8-4M4 17l8 4 8-4" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-file" viewBox="0 0 24 24">
+      <path d="M6 3h8l4 4v14H6V3z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+      <path d="M14 3v4h4" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24">
+      <path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0V8z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-stethoscope" viewBox="0 0 24 24">
+      <path d="M5 3v5a5 5 0 0 0 10 0V3M10 13v3a4 4 0 0 0 8 0v-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <circle cx="18" cy="12" r="2" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-star" viewBox="0 0 24 24">
+      <path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24">
+      <path d="M7 5l12 7-12 7V5z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24">
+      <path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24">
+      <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-line" viewBox="0 0 24 24">
+      <path d="M3 16c2-4 4-6 6-6s4 2 6 6c1.5-3 3.5-4 6-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
+    </symbol>
+  </svg>
+
   <!-- ============================== 顶栏 ============================== -->
   <header class="header">
     <div class="brand">
-      <div class="logo">📡</div>
+      <div class="logo"><svg class="ic"><use href="#i-satellite"/></svg></div>
       <span class="title">CPE 实时路测轨迹追踪</span>
       <span class="ver" id="appVer"></span>
     </div>
@@ -43,7 +131,7 @@
     </div>
 
     <button class="btn" id="btnPause" hidden title="暂停记录：路测不结束，恢复后继续写入同一会话">⏸ 暂停记录</button>
-    <button class="btn icon" id="btnPanel" title="折叠/展开控制面板">☰</button>
+    <button class="btn icon" id="btnPanel" title="折叠/展开控制面板"><svg class="ic"><use href="#i-menu"/></svg></button>
   </header>
 
   <!-- ============================== 主舞台 ============================== -->
@@ -51,7 +139,7 @@
     <canvas id="mapCanvas"></canvas>
 
     <div class="empty" id="emptyHint">
-      <div class="icon">🛰️</div>
+      <svg class="ic"><use href="#i-satellite"/></svg>
       <div class="txt">等待采集数据…</div>
     </div>
 
@@ -59,7 +147,7 @@
     <div class="dock dock-left">
       <section class="panel" id="ctrlPanel">
         <div class="panel-head" data-toggle="ctrlPanel">
-          <span>🗺️</span><span>地图</span><span class="caret">▼</span>
+          <span><svg class="ic"><use href="#i-map"/></svg></span><span>地图</span><span class="caret">▼</span>
         </div>
         <div class="panel-body">
 
@@ -68,8 +156,8 @@
             <label>底图源</label>
             <select id="selMapSource"></select>
             <div class="row" style="margin-top:6px">
-              <button class="btn" id="btnProbeNet" title="重新检测外网连接">🔄 检测网络</button>
-              <button class="btn" id="btnFit" title="缩放到全部轨迹">⛶ 适配视野</button>
+              <button class="btn" id="btnProbeNet" title="重新检测外网连接"><svg class="ic"><use href="#i-refresh"/></svg> 检测网络</button>
+              <button class="btn" id="btnFit" title="缩放到全部轨迹"><svg class="ic"><use href="#i-fit"/></svg> 适配视野</button>
             </div>
             <div class="hint" id="mapSourceHint">—</div>
           </div>
@@ -111,8 +199,8 @@
           <div class="field">
             <label>视图</label>
             <div class="row">
-              <button class="btn" id="btnFollow" title="地图自动跟随最新采样点">🎯 跟随中</button>
-              <button class="btn" id="btnLine" title="显示/隐藏轨迹连线">〰️ 连线</button>
+              <button class="btn" id="btnFollow" title="地图自动跟随最新采样点"><svg class="ic"><use href="#i-locate"/></svg> 跟随中</button>
+              <button class="btn" id="btnLine" title="显示/隐藏轨迹连线"><svg class="ic"><use href="#i-line"/></svg> 连线</button>
             </div>
           </div>
 
@@ -141,7 +229,7 @@
             </div>
             <div class="row">
               <button class="btn primary" id="btnSectorApply" title="按输入参数绘制扇区">绘制</button>
-              <button class="btn fixed" id="btnSectorSave" title="保存当前扇区到数据库，重启后自动恢复">💾 保存</button>
+              <button class="btn fixed" id="btnSectorSave" title="保存当前扇区到数据库，重启后自动恢复"><svg class="ic"><use href="#i-save"/></svg> 保存</button>
               <button class="btn fixed" id="btnSectorClear" title="清除扇区">清除</button>
             </div>
             <div class="hint" id="sectorHint">经纬度为距离参考点；悬停轨迹点可查看直线距离</div>
@@ -156,7 +244,7 @@
     <div class="dock dock-right">
       <section class="panel" id="toolPanel">
         <div class="panel-head" data-toggle="toolPanel">
-          <span>📡</span><span>设备与数据</span><span class="caret">▼</span>
+          <span><svg class="ic"><use href="#i-satellite"/></svg></span><span>设备与数据</span><span class="caret">▼</span>
         </div>
         <div class="panel-body">
 
@@ -183,8 +271,8 @@
               spellcheck="false" data-history="cpe-user" title="聚焦后按空格可选择历史记录" />
             <input type="password" id="cpePass" placeholder="登录密码（填明文）" autocomplete="new-password" />
             <div class="row">
-              <button class="btn" id="btnCpeConnect" title="保存参数并连接该设备">🔌 连接设备</button>
-              <button class="btn fixed" id="btnCpeTest" title="只验证能否登录，不切换数据源">🩺 测试</button>
+              <button class="btn" id="btnCpeConnect" title="保存参数并连接该设备"><svg class="ic"><use href="#i-plug"/></svg> 连接设备</button>
+              <button class="btn fixed" id="btnCpeTest" title="只验证能否登录，不切换数据源"><svg class="ic"><use href="#i-stethoscope"/></svg> 测试</button>
             </div>
             <div class="hint" id="cpeHint">正在读取配置…</div>
             <div class="note">IP、账号和经纬度聚焦后按<b>空格</b>可选历史；密码由后端加密记忆</div>
@@ -199,8 +287,8 @@
               spellcheck="false" data-history="cpe2-user" title="聚焦后按空格可选择历史记录" />
             <input type="password" id="cpe2Pass" placeholder="从设备密码（留空沿用主设备）" autocomplete="new-password" />
             <div class="row">
-              <button class="btn" id="btnCpe2Connect" title="保存从 CPE 参数并切到双 CPE 数据源">🔌 连接设备</button>
-              <button class="btn fixed" id="btnCpe2Test" title="只验证从 CPE 能否登录，不切换数据源">🩺 测试</button>
+              <button class="btn" id="btnCpe2Connect" title="保存从 CPE 参数并切到双 CPE 数据源"><svg class="ic"><use href="#i-plug"/></svg> 连接设备</button>
+              <button class="btn fixed" id="btnCpe2Test" title="只验证从 CPE 能否登录，不切换数据源"><svg class="ic"><use href="#i-stethoscope"/></svg> 测试</button>
             </div>
             <div class="hint" id="cpe2Hint">主 CPE 无 GPS 时，用从 CPE 的坐标补全轨迹</div>
           </div>
@@ -239,8 +327,8 @@
           <div class="field">
             <label>路测会话</label>
             <div class="row">
-              <button class="btn" id="btnStartSession" title="开始一次新的路测并清空画布">▶ 开始路测</button>
-              <button class="btn fixed" id="btnStopSession" disabled title="结束当前路测并暂停采集">■ 结束路测</button>
+              <button class="btn" id="btnStartSession" title="开始一次新的路测并清空画布"><svg class="ic"><use href="#i-play"/></svg> 开始路测</button>
+              <button class="btn fixed" id="btnStopSession" disabled title="结束当前路测并暂停采集"><svg class="ic"><use href="#i-stop"/></svg> 结束路测</button>
             </div>
             <div class="hint" id="sessionHint">正在读取会话…</div>
           </div>
@@ -250,14 +338,14 @@
           <div class="field">
             <label>数据</label>
             <div class="row">
-              <button class="btn fixed" id="btnImport" title="导入 CSV 轨迹文件">📂</button>
-              <button class="btn" id="btnExport" title="导出当前路测数据为 CSV">💾 CSV</button>
-              <button class="btn" id="btnExportKml" title="导出为 KML，可导入奥维互动地图 / Google Earth，轨迹按信号质量分段着色">🌐 KML</button>
-              <button class="btn danger fixed" id="btnClear" title="清空画布上的轨迹">🗑</button>
+              <button class="btn fixed" id="btnImport" title="导入 CSV 轨迹文件"><svg class="ic"><use href="#i-folder"/></svg></button>
+              <button class="btn" id="btnExport" title="导出当前路测数据为 CSV"><svg class="ic"><use href="#i-save"/></svg> CSV</button>
+              <button class="btn" id="btnExportKml" title="导出为 KML，可导入奥维互动地图 / Google Earth，轨迹按信号质量分段着色"><svg class="ic"><use href="#i-globe"/></svg> KML</button>
+              <button class="btn danger fixed" id="btnClear" title="清空画布上的轨迹"><svg class="ic"><use href="#i-trash"/></svg></button>
             </div>
             <div class="row" style="margin-top:6px">
-              <button class="btn primary" id="btnBackupExport" title="把收藏、轨迹、扇区统一导出为一个 Excel 文件">📦 统一导出</button>
-              <button class="btn fixed" id="btnBackupImport" title="从一个 Excel 文件统一导入收藏、轨迹、扇区">📥 统一导入</button>
+              <button class="btn primary" id="btnBackupExport" title="把收藏、轨迹、扇区统一导出为一个 Excel 文件"><svg class="ic"><use href="#i-box"/></svg> 统一导出</button>
+              <button class="btn fixed" id="btnBackupImport" title="从一个 Excel 文件统一导入收藏、轨迹、扇区"><svg class="ic"><use href="#i-download"/></svg> 统一导入</button>
             </div>
             <input type="file" id="csvFile" accept=".csv" />
             <input type="file" id="backupFile" accept=".xlsx" hidden />
@@ -269,8 +357,8 @@
             <label>收藏点 <span class="favorite-count" id="favoriteCount">0</span></label>
             <div class="hint">单击地图上的轨迹点即可收藏并写备注</div>
             <div class="row">
-              <button class="btn fixed" id="btnFavExport" title="导出全部收藏为 CSV">⬆ 导出</button>
-              <button class="btn fixed" id="btnFavImport" title="从 CSV 导入收藏">⬇ 导入</button>
+              <button class="btn fixed" id="btnFavExport" title="导出全部收藏为 CSV"><svg class="ic"><use href="#i-arrow-up"/></svg> 导出</button>
+              <button class="btn fixed" id="btnFavImport" title="从 CSV 导入收藏"><svg class="ic"><use href="#i-arrow-down"/></svg> 导入</button>
               <input type="file" id="favFile" accept=".csv" hidden />
             </div>
             <div class="favorite-dropdown" id="favoriteDropdown">
@@ -320,7 +408,7 @@
 
     <!-- -------------------------- 缩放与比例尺 -------------------------- -->
     <div class="zoom-ctrl">
-      <button id="btnLocate" title="回到当前位置（最新采样点）">🎯</button>
+      <button id="btnLocate" title="回到当前位置（最新采样点）"><svg class="ic"><use href="#i-locate"/></svg></button>
       <button id="btnZoomIn" title="放大">＋</button>
       <button id="btnZoomOut" title="缩小">－</button>
     </div>
@@ -366,10 +454,10 @@
       <div class="log-top-left">
         <span class="log-title">日志诊断</span>
         <select id="logBatch" title="选择已导入的日志包"></select>
-        <button class="btn primary" id="btnLogImport">📂 导入日志包</button>
+        <button class="btn primary" id="btnLogImport"><svg class="ic"><use href="#i-folder"/></svg> 导入日志包</button>
         <input type="file" id="logFile" accept=".gz,.tgz,.tar,.log,.txt" hidden />
-        <button class="btn icon" id="btnLogRefresh" title="重新加载当前批次">↻</button>
-        <button class="btn icon danger" id="btnLogDelete" title="删除当前批次">🗑</button>
+        <button class="btn icon" id="btnLogRefresh" title="重新加载当前批次"><svg class="ic"><use href="#i-refresh"/></svg></button>
+        <button class="btn icon danger" id="btnLogDelete" title="删除当前批次"><svg class="ic"><use href="#i-trash"/></svg></button>
       </div>
       <div class="log-top-right">
         <span class="log-import" id="logImportStatus">离线模式 · 尚未导入</span>
@@ -462,7 +550,7 @@
         <div class="log-list" id="logList">
           <div class="log-rows" id="logRows"></div>
           <div class="log-empty" id="logEmpty">
-            <div class="log-empty-icon">🗂️</div>
+            <div class="log-empty-icon"><svg class="ic"><use href="#i-stack"/></svg></div>
             <div class="log-empty-title" id="logEmptyTitle">还没有日志</div>
             <div class="log-empty-text" id="logEmptyText">导入 <b>syslog.tar.gz</b> 或单个日志文件，开始诊断</div>
             <button class="btn primary" id="btnLogEmptyImport">导入日志包</button>
@@ -487,7 +575,7 @@
               <div class="log-detail-meta" id="logDetailMeta"></div>
               <pre class="log-detail-pre" id="logDetailPre"></pre>
               <div class="log-detail-actions">
-                <button class="btn" id="btnDetailBookmark">☆ 收藏</button>
+                <button class="btn" id="btnDetailBookmark"><svg class="ic"><use href="#i-star"/></svg> 收藏</button>
                 <button class="btn" id="btnDetailCopy">复制</button>
                 <button class="btn" id="btnDetailReplay">定位回放</button>
               </div>
@@ -523,7 +611,7 @@
         <div class="log-chart-empty" id="logChartEmpty">没有可绘制的指标</div>
       </div>
       <div class="log-replay">
-        <button class="btn icon" id="btnReplayPlay" title="播放/暂停">▶</button>
+        <button class="btn icon" id="btnReplayPlay" title="播放/暂停"><svg class="ic"><use href="#i-play"/></svg></button>
         <select id="selReplaySpeed" title="回放速度">
           <option value="1">1×</option>
           <option value="10">10×</option>
@@ -585,7 +673,7 @@
             </label>
           </div>
           <div class="log-modal-row">
-            <button class="btn" id="btnStorageBrowse" title="打开系统目录选择框">📁 浏览…</button>
+            <button class="btn" id="btnStorageBrowse" title="打开系统目录选择框"><svg class="ic"><use href="#i-file"/></svg> 浏览…</button>
             <span class="log-modal-hint" id="storageBrowseHint"></span>
           </div>
           <div class="log-modal-hint">
@@ -603,9 +691,9 @@
     </div>
   </section>
 
-  <script src="/static/js/coord.js?v=20261130a"></script>
-  <script src="/static/js/map-engine.js?v=20261130a"></script>
-  <script src="/static/js/app.js?v=20261130a"></script>
+  <script src="/static/js/coord.js?v=20261130b"></script>
+  <script src="/static/js/map-engine.js?v=20261130b"></script>
+  <script src="/static/js/app.js?v=20261130b"></script>
 </body>
 
 </html>

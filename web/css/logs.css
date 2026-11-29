@@ -458,6 +458,7 @@
 
 .log-empty .btn { pointer-events: auto; margin-top: 6px; }
 .log-empty-icon { font-size: 34px; opacity: .55; }
+.log-empty-icon .ic { width: 36px; height: 36px; }
 .log-empty-title { font-size: 13px; font-weight: 650; color: var(--text-2); }
 .log-empty-text { font-size: 11px; line-height: 1.5; max-width: 340px; }
 .log-empty[hidden] { display: none; }

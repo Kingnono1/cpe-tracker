@@ -21,10 +21,10 @@
 
   /** 信号色阶：沿用网优惯例，best→worst = 绿→紫，与 theme.css 的 --sig-* 一致。 */
   var PALETTE = ['#00a854', '#7cb342', '#e8a800', '#f4511e', '#8e24aa'];
-  var PASS_COLOR = '#00a854';
-  var FAIL_COLOR = '#f4511e';
+  var PASS_COLOR = '#00a854';       // 通过：绿色
+  var FAIL_COLOR = '#8e24aa';       // 不通过：紫色
   var UNKNOWN_COLOR = '#94a3b8';
-  var ANOMALY_COLOR = '#6b7280'; // 异常值（如 RSRP>0、SINR>100），灰色，区别于「无数据」的浅灰蓝
+  var ANOMALY_COLOR = '#dc2626';    // 异常值（如 RSRP>0、SINR>100）：红色
 
   /** 配置缺失时的兜底，保证极端情况下前端仍可独立运行。 */
   var FALLBACK_CFG = {
@@ -80,6 +80,13 @@
      工具函数
      ================================================================ */
   function $(id) { return document.getElementById(id); }
+
+  /** 给按钮设置「内联 SVG 图标 + 文字」，替代彩色 emoji（麒麟等系统缺 emoji 字体不显示）。 */
+  function setButtonIcon(btn, iconId, text) {
+    if (!btn) return;
+    btn.innerHTML = '<svg class="ic"><use href="#' + iconId + '"></use></svg>' +
+      (text ? '<span>' + text + '</span>' : '');
+  }
 
   function requestJson(method, url, body) {
     var opts = { method: method, headers: {} };
@@ -925,11 +932,15 @@
     var btn = $('btnPause');
     // 没有进行中的路测时不存在「暂停」这回事，按钮隐藏，避免和「开始路测」看起来重复
     btn.hidden = !state.sessionActive;
-    btn.textContent = state.paused ? '▶ 继续记录' : '⏸ 暂停记录';
+    if (state.paused) {
+      setButtonIcon(btn, 'i-play', '继续记录');
+    } else {
+      setButtonIcon(btn, 'i-pause', '暂停记录');
+    }
   }
 
   function updateFollowBtn(on) {
-    $('btnFollow').textContent = on ? '🎯 跟随中' : '🎯 跟随';
+    setButtonIcon($('btnFollow'), 'i-locate', on ? '跟随中' : '跟随');
     var locate = $('btnLocate');
     if (locate) locate.classList.toggle('active', !!on);
   }
@@ -1048,7 +1059,7 @@
     if (mode === 'pci') return 'PCI 接入状态：绿色为已接入小区，灰色为未接入或无 PCI。';
     if (mode === 'status') {
       return '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin
-        + ' dB；不通过：其余；灰色为异常值（RSRP>0 或 SINR>100）或无数据。';
+        + ' dB；不通过：紫色；红色为异常值（RSRP>0 或 SINR>100）或无数据。';
     }
     return (mode === 'rsrp' ? 'RSRP' : 'SINR') + ' 分档着色，阈值 '
       + state.thresholds[mode].join(' / ') + (mode === 'rsrp' ? ' dBm' : ' dB') + '。';
@@ -1704,7 +1715,7 @@
     if (!document.querySelector('link[data-logs-css]')) {
       var link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = '/static/css/logs.css?v=20261128d';
+      link.href = '/static/css/logs.css?v=20261130b';
       link.setAttribute('data-logs-css', '1');
       document.head.appendChild(link);
     }
@@ -2033,9 +2044,16 @@
         item.appendChild(meta);
       }
 
-      item.title = '点击查看详情；坐标 ' + Number(f.lon).toFixed(6) + ', ' +
+      item.title = '点击查看详情；双击定位到该点；坐标 ' + Number(f.lon).toFixed(6) + ', ' +
         Number(f.lat).toFixed(6);
       item.addEventListener('click', function () { viewFavorite(f); });
+      item.addEventListener('dblclick', function () {
+        // 双击收藏点 -> 地图自动跳转定位到该点
+        if (f.lon == null || f.lat == null) return;
+        engine.setCenter(Number(f.lon), Number(f.lat));
+        toast('已定位到收藏点 ' + Number(f.lat).toFixed(5) + ', ' +
+          Number(f.lon).toFixed(5), 'ok');
+      });
       item.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); viewFavorite(f); }
       });

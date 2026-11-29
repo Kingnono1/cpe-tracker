@@ -230,6 +230,24 @@ body.ws-logs #btnPanel { display: none; }
 
 .btn.icon { width: 30px; padding: 0; justify-content: center; font-size: 14px; }
 
+/* ---------------------------------------------------------------- 内联 SVG 图标
+   替代彩色 emoji，避免银河麒麟等系统缺 emoji 字体导致图标无法显示。
+   默认 16px，继承文字颜色；在按钮内垂直居中。 */
+.ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  vertical-align: -0.18em;
+  display: inline-block;
+  line-height: 1;
+}
+.btn .ic { width: 14px; height: 14px; }
+.btn.icon .ic { width: 15px; height: 15px; }
+.logo .ic { width: 15px; height: 15px; }
+.panel-head .ic { width: 15px; height: 15px; }
+.empty .ic { width: 36px; height: 36px; opacity: .35; }
+.zoom-ctrl .ic { width: 17px; height: 17px; }
+
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 
 select, input[type="text"], input[type="number"], input[type="password"] {
@@ -564,8 +582,8 @@ select:focus, input:focus {
 }
 
 .stat .v.good { color: var(--success); }
-.stat .v.bad { color: var(--danger); }
-.stat .v.anomaly { color: var(--text-2); }
+.stat .v.bad { color: #8e24aa; }
+.stat .v.anomaly { color: #dc2626; }
 
 /* ---------------- 最新采样滚动栏 ---------------- */
 .ticker {
@@ -969,7 +987,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
   z-index: 10;
 }
 
-.empty .icon { font-size: 34px; opacity: .35; margin-bottom: 8px; }
+.empty .ic { opacity: .35; margin-bottom: 8px; }
 .empty .txt { font-size: 12.5px; }
 
 /* 隐藏的文件输入 */
