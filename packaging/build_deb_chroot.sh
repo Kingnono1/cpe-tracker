@@ -163,17 +163,34 @@ fi
 echo "      [ OK ] Python 可 import gi / gi.repository.Gtk / gi.repository.WebKit2"
 
 # 独立 venv 装 PyInstaller 及项目依赖。
-# venv 存在也强制跑一次 pip install：pip 会跳过已满足的包（成本低），
-# 但能保证项目新增依赖时自动补齐，避免复用旧 venv 导致包缺模块。
+# 关键：必须用 --system-site-packages，让 venv 内的 Python 能 import 系统
+# 装的 python3-gi（gi 是 apt 包，不是 pip 包，普通 venv 看不到它）。否则
+# PyInstaller 的 --hidden-import gi / get_gi_typelibs 在 venv 里 import 不到
+# gi，_internal 里就没有 gi 模块和 GTK 库，deb 掉到 16MB。
 if [ ! -d "$VENV_IN" ]; then
-    echo "    -> 首次创建构建 venv ..."
-    python3 -m venv "$VENV_IN"
+    echo "    -> 首次创建构建 venv（--system-site-packages）..."
+    python3 -m venv --system-site-packages "$VENV_IN"
     "$VENV_IN/bin/pip" install --upgrade pip >/dev/null 2>&1 || true
+else
+    echo "    -> 复用构建 venv $VENV_IN"
 fi
 echo "    -> 校验/补齐构建 venv 依赖 ..."
 "$VENV_IN/bin/pip" install \
     pyinstaller fastapi 'uvicorn[standard]' httpx pydantic pydantic-settings \
     loguru python-multipart pycryptodome pywebview eval_type_backport
+
+# 自检 3：用「构建实际使用的 venv Python」确认能 import gi，而不是系统
+# python3。这是之前漏掉的——自检2用系统 python3 通过了，但 venv Python
+# （不带 system-site-packages 时）其实 import 不到 gi。
+if ! "$VENV_IN/bin/python" -c "import gi; import gi.repository.Gtk; import gi.repository.WebKit2" 2>/dev/null; then
+    echo ""
+    echo "  [ERR] venv 内的 Python 无法 import gi！venv 未启用 system-site-packages，"
+    echo "        看不到系统装的 python3-gi。请删除旧 venv 后重跑："
+    echo "          sudo rm -rf /opt/cpe-venv"
+    echo "        脚本已改为 --system-site-packages 创建 venv，重建后即正常。"
+    exit 1
+fi
+echo "      [ OK ] venv Python 可 import gi / gi.repository.Gtk / gi.repository.WebKit2"
 INNER
 
 # ---- 5. 同步源码进 chroot 并构建 ----
