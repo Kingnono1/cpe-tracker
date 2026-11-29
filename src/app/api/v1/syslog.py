@@ -28,14 +28,14 @@ router = APIRouter(prefix="/syslog", tags=["syslog"])
 class BookmarkRequest(BaseModel):
     """新增收藏。"""
 
+    event_id: int = Field(gt=0)
+    note: str = ""
+
 
 class ImportPathRequest(BaseModel):
     """按本地路径导入 syslog 的请求体（桌面窗口模式，绕过 <input type="file">）。"""
 
     path: str = Field(description="syslog 文件（.tar.gz/.tgz/.log/.txt）的本地绝对路径")
-
-    event_id: int = Field(gt=0)
-    note: str = ""
 
 
 class BookmarkNote(BaseModel):
