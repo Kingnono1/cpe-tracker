@@ -244,8 +244,13 @@ async def _collect_backup_data(repo, collector) -> bytes:
     try:
         await collector.flush_pending()
         favs = await repo.list_favorites()
-        # 轨迹：导出全部已落库轨迹点（时间升序）。
-        tracks = await repo.recent(limit=1_000_000)
+        # 轨迹：只导出当前路测会话（当前页面正在展示）的轨迹点，
+        # 避免把历史所有会话的数据一起带出。
+        session_id = ""
+        get_session = getattr(collector, "current_session", None)
+        if callable(get_session):
+            session_id = str(get_session().get("id") or "")
+        tracks = await repo.recent(limit=1_000_000, session_id=session_id or None)
         sectors = await repo.list_sectors()
     except Exception as exc:  # noqa: BLE001 - 导出失败应给出可诊断信息
         logger.exception("统一导出失败：读取数据时异常")

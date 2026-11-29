@@ -2465,8 +2465,8 @@
 
     loadSession().then(backfillHistory).catch(function () { backfillHistory(); });
     loadCpeConfig();
-    loadFavorites();
-    loadSectors();
+    // 收藏点与辐射扇区不再随窗口启动自动恢复，保证每次打开都是空白画布；
+    // 历史数据仍保留在数据库中，可通过统一导入找回。
     connect();
 
     var initial = '';
