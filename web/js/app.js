@@ -1190,7 +1190,7 @@
   function importCsv() {
     var api = window.pywebview && window.pywebview.api;
     if (api && api.choose_open_path) {
-      api.choose_open_path(['轨迹文件 (*.csv, *.xlsx)', '所有文件 (*.*)']).then(function (r) {
+      api.choose_open_path(['轨迹文件 (*.csv;*.xlsx)', '所有文件 (*.*)']).then(function (r) {
         if (!r || r.canceled) return;
         if (!r.ok) { toast('打开失败：' + (r.error || '未知错误'), 'err'); return; }
         fetch(BASE + '/data/import-path', {
@@ -1579,7 +1579,7 @@
     });
 
     $('btnExport').addEventListener('click', async function () {
-      // 导出「地图上当前显示的点」，画布被清空后即为空；默认 xlsx，按后缀可切 csv
+      // 导出「地图上当前显示的点」，画布被清空后即为空；统一导出 xlsx
       var pts = engine.points.slice();
       if (!pts.length) {
         toast('没有可导出的轨迹点', 'err');
@@ -1603,7 +1603,7 @@
           if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
           var d = await postJson(BASE + '/data/export-path', {
             path: r.path,
-            format: fmtFromName(r.path),
+            format: 'xlsx',
             points: body.points
           });
           toast('已导出：' + (d && d.path ? d.path : r.path), 'ok');
@@ -2157,11 +2157,6 @@
   /* ================================================================
      统一导入导出（收藏 + 轨迹 + 扇区 → 一个 xlsx）
      ================================================================ */
-  // 根据文件名后缀判断导出格式：.csv → csv，其余（默认 .xlsx）→ xlsx
-  function fmtFromName(name) {
-    return /\.csv$/i.test(name || '') ? 'csv' : 'xlsx';
-  }
-
   async function exportBackup() {
     var btn = $('btnBackupExport');
     btn.disabled = true;
@@ -2203,7 +2198,7 @@
         if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
         var d = await postJson(BASE + '/backup/export-path', {
           path: r.path,
-          format: fmtFromName(r.path),
+          format: 'xlsx',
           favorites: payload.favorites,
           tracks: payload.tracks,
           sectors: payload.sectors
@@ -2272,7 +2267,7 @@
     btn.disabled = true;
     try {
       if (api && api.choose_open_path) {
-        var r = await api.choose_open_path(['备份文件 (*.xlsx, *.csv)', '所有文件 (*.*)']);
+        var r = await api.choose_open_path(['备份文件 (*.xlsx;*.csv)', '所有文件 (*.*)']);
         if (!r || r.canceled) return;
         if (!r.ok) throw new Error(r.error || '打开失败');
         var d = await postJson(BASE + '/backup/import-path', { path: r.path });
@@ -2367,7 +2362,7 @@
         if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
         var d = await postJson(BASE + '/favorites/export-path', {
           path: r.path,
-          format: fmtFromName(r.path),
+          format: 'xlsx',
           items: items
         });
         toast('已导出：' + (d && d.path ? d.path : r.path), 'ok');
@@ -2398,7 +2393,7 @@
   async function importFavorites() {
     var api = window.pywebview && window.pywebview.api;
     if (api && api.choose_open_path) {
-      var r = await api.choose_open_path(['收藏文件 (*.csv, *.xlsx)', '所有文件 (*.*)']);
+      var r = await api.choose_open_path(['收藏文件 (*.csv;*.xlsx)', '所有文件 (*.*)']);
       if (!r || r.canceled) return;
       if (!r.ok) { toast('打开失败：' + (r.error || '未知错误'), 'err'); return; }
       await importFavoritesByPath(r.path);
