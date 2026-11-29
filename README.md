@@ -77,23 +77,35 @@ python scripts\build.py --no-installer --zip
 ..\release\CPE-Tracker-<VERSION>-Windows-x64-portable.zip
 ```
 
-### Linux（Ubuntu / Debian）
+### Linux（Ubuntu / Debian / 麒麟）
 
-在 **Debian 11**（glibc 2.31 / Python 3.9）中执行：
+用项目自带的 **Debian 11 chroot** 脚本构建（自动拉取 glibc 2.31 环境，无需手动准备构建机）：
 
 ```bash
-bash packaging/build_deb.sh
+bash packaging/build_deb_chroot.sh
 ```
 
-输出 `../release/CPE-Tracker-<VERSION>-amd64.deb`。安装后从应用菜单启动，或命令行运行
-`cpe-tracker`：程序在本地起服务并打开独立窗口（pywebview + WebKitGTK），数据写到
-`~/.cpe-tracker`。缺少 WebKit 或窗口启动失败时自动退回默认浏览器；也可以显式用
-`cpe-tracker --browser` 强制浏览器界面。
-支持 Ubuntu 20.04+ / Debian 11+。
+输出 `../release/CPE-Tracker-<VERSION>-amd64.deb`，并在构建后自动校验产物完整性
+（deb ≥ 40MB、含 GTK/WebKit 图形运行时、图标铺满多尺寸目录）。
+
+安装后从应用菜单启动，或命令行运行 `cpe-tracker`：程序在本地起服务并打开独立窗口
+（pywebview + WebKitGTK），数据写到 `~/.cpe-tracker`。缺少 WebKit 或窗口启动失败时
+自动退回默认浏览器；也可以显式用 `cpe-tracker --browser` 强制浏览器界面。
+支持 Ubuntu 20.04+ / Debian 11+ / 麒麟桌面 V10（`libc6 >= 2.31`）。
+
+> 麒麟桌面 V10 的 glibc 是 2.31，必须用 Debian 11（bullseye）构建。bullseye 已 EOL，
+> 构建脚本会自动走 archive/国内镜像源并补装 GTK/WebKit 依赖，无需手动干预。
+> 首次构建需拉取 Debian 11 基础系统，约几分钟；网络慢时可指定国内镜像：
+> ```bash
+> DEBIAN_MIRROR=https://mirrors.aliyun.com/debian \
+> DEBIAN_ARCHIVE_MIRROR=https://mirrors.aliyun.com/debian \
+> bash packaging/build_deb_chroot.sh
+> ```
 
 > PyInstaller 会把构建机的 glibc 版本带进产物。在 Ubuntu 22.04（glibc 2.35）或
-> 24.04（2.38）上构建的包，在 Ubuntu 20.04（2.31）上会直接报 `libc6` 依赖不满足。
-> 构建脚本默认拒绝高于 2.31 的构建机；确实只给新系统用时才设置 `ALLOW_NEW_GLIBC=1`。
+> 24.04（2.38）上直接构建的包，在 Ubuntu 20.04 / 麒麟 V10（2.31）上会报 `libc6`
+> 依赖不满足。因此请始终用 `build_deb_chroot.sh`（内部强制 Debian 11）；确需直连
+> 构建机时才用 `build_deb.sh` 并自行保证 glibc ≤ 2.31。
 
 Linux 启动失败时：
 
