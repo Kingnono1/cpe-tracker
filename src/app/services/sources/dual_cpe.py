@@ -48,6 +48,11 @@ class DualCPESource(DataSource):
         self._secondary_ready = False
         # 最近一次从 CPE 提供的坐标（无则 None）
         self._last_gps: tuple[float, float, float | None] | None = None
+        # 从 CPE 的可观察状态（供状态上报/前端诊断，避免「地图没点」却无任何线索）
+        self._secondary_error: str | None = None
+        self._secondary_gps_fix_count = 0
+        self._secondary_last_lat: float | None = None
+        self._secondary_last_lon: float | None = None
 
     @property
     def device_sn(self) -> str:
@@ -58,6 +63,23 @@ class DualCPESource(DataSource):
     def gps_no_fix_streak(self) -> int:
         """主 CPE 的 GPS 未定位次数（对外提示沿用主 CPE 语义）。"""
         return self._primary.gps_no_fix_streak
+
+    @property
+    def secondary_status(self) -> dict[str, object]:
+        """从 CPE 的可观察状态（供状态上报与前端诊断）。
+
+        Returns:
+            含配置、连接、最近坐标、补坐标计数等信息的字典。
+        """
+        return {
+            "configured": bool(self._s.cpe2_host),
+            "host": self._s.cpe2_host,
+            "ready": self._secondary_ready,
+            "error": self._secondary_error,
+            "gps_fix_count": self._secondary_gps_fix_count,
+            "last_lon": self._secondary_last_lon,
+            "last_lat": self._secondary_last_lat,
+        }
 
     async def probe(self) -> bool:
         """探测主 CPE 是否在线。"""
@@ -70,16 +92,20 @@ class DualCPESource(DataSource):
         「无 GPS 只记信号」）。
         """
         await self._primary.open()
+        self._secondary_error = None
         if not self._s.cpe2_host:
-            logger.warning("双 CPE 模式：未配置从 CPE 地址（cpe2_host），仅采集信号")
+            self._secondary_error = "未配置从 CPE 地址（cpe2_host）"
+            logger.warning(f"双 CPE 模式：{self._secondary_error}，仅采集信号")
             self._secondary_ready = False
             return
         try:
             await self._secondary.open()
             self._secondary_ready = True
+            self._secondary_error = None
             logger.info(f"从 CPE 已连接：{self._secondary.device_sn} @ {self._secondary.host}")
         except SourceError as e:
             self._secondary_ready = False
+            self._secondary_error = str(e)
             logger.error(f"从 CPE 连接失败，降级为仅采集信号（无 GPS）：{e}")
 
     async def read(self) -> TrackPoint | None:
@@ -106,11 +132,16 @@ class DualCPESource(DataSource):
         try:
             sp = await self._secondary.read()
         except SourceError as e:
+            self._secondary_error = str(e)
             logger.warning(f"从 CPE 读取失败，本轮不补坐标：{e}")
             return point
 
         if sp is not None and sp.longitude is not None and sp.latitude is not None:
             self._last_gps = (sp.longitude, sp.latitude, sp.altitude)
+            self._secondary_last_lon = sp.longitude
+            self._secondary_last_lat = sp.latitude
+            self._secondary_gps_fix_count += 1
+            self._secondary_error = None
 
         if point is None:
             return point
@@ -129,3 +160,4 @@ class DualCPESource(DataSource):
         await self._secondary.close()
         self._secondary_ready = False
         self._last_gps = None
+        self._secondary_error = None

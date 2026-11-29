@@ -368,6 +368,11 @@ class CollectorService:
                 if isinstance(self._source, (CPESource, DualCPESource))
                 else 0
             ),
+            dual=(
+                self._source.secondary_status
+                if isinstance(self._source, DualCPESource)
+                else None
+            ),
         )
 
     # ------------------------------------------------------------------

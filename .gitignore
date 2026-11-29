@@ -25,6 +25,9 @@ tiles/
 Thumbs.db
 .DS_Store
 
+# WorkBuddy project data (assistant workspace state, not part of the app)
+.workbuddy/
+
 # Local test artifacts
 *.log
 pw*.txt

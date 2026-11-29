@@ -692,6 +692,10 @@
         ' 次）；请检查 GPS 天线是否接好、是否在露天环境', 'warn');
     }
 
+    // 双 CPE：从 CPE 提供 GPS 时，把它的状态单独亮出来，否则「地图没点」
+    // 用户完全不知道是从 CPE 没连上、还是没读到坐标。
+    updateDualStatus(st.dual);
+
     // 采集间隔同步（用户未手动改动时才覆盖，避免抢占输入）
     if (document.activeElement !== $('selInterval') &&
         parseFloat($('selInterval').value) !== st.interval_sec) {
@@ -1652,6 +1656,43 @@
     var el = $('cpeHint');
     el.textContent = text;
     el.className = 'hint' + (cls ? ' ' + cls : '');
+  }
+
+  /**
+   * 双 CPE：展示从 CPE 的实时状态（连接 + 最近坐标 + 补坐标计数）。
+   * 单 CPE（dual 为 null）时不显示任何内容。
+   */
+  function updateDualStatus(dual) {
+    var el = $('cpe2Hint');
+    if (!el) return;
+    if (!dual) {
+      // 非双 CPE 模式：清空从 CPE 提示
+      el.textContent = '';
+      el.className = 'hint';
+      return;
+    }
+    var parts = [];
+    if (!dual.configured) {
+      parts.push('未配置从 CPE（先填从 CPE IP 并连接）');
+    } else if (dual.ready) {
+      parts.push('从 CPE 已连接');
+      if (dual.last_lon != null && dual.last_lat != null) {
+        parts.push('坐标 ' + Number(dual.last_lat).toFixed(6) + ', ' +
+          Number(dual.last_lon).toFixed(6));
+      }
+      if (dual.gps_fix_count > 0) {
+        parts.push('已补坐标 ' + dual.gps_fix_count + ' 次');
+      } else {
+        parts.push('尚未读到从 CPE 坐标');
+      }
+    } else {
+      parts.push('从 CPE 未连接');
+    }
+    if (dual.error) {
+      parts.push('原因：' + dual.error);
+    }
+    el.textContent = parts.join(' · ');
+    el.className = 'hint' + (dual.ready ? ' ok' : ' err');
   }
 
   function syncSourceSeg(kind) {

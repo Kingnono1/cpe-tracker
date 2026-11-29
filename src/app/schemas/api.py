@@ -55,6 +55,10 @@ class CollectorStatus(BaseModel):
         default=0,
         description="CPE 已连上但 GPS 未定位的连续次数；>0 表示设备正常但没有坐标可采",
     )
+    dual: dict[str, Any] | None = Field(
+        default=None,
+        description="双 CPE 模式下从 CPE 的状态（配置/连接/最近坐标/补坐标次数）；单 CPE 为 None",
+    )
 
 
 class TileSourceInfo(BaseModel):

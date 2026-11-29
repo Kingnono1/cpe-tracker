@@ -298,6 +298,65 @@ def test_dual_cpe_fuses_gps_from_secondary():
     assert p3.rsrp == -85
 
 
+def test_dual_cpe_secondary_status_observable():
+    """从 CPE 状态应可观察：连接成功/失败、补坐标次数都能上报，便于前端诊断。"""
+    from app.services.sources.dual_cpe import DualCPESource
+    from app.config import settings
+
+    dual = DualCPESource(settings)
+
+    class _Fake:
+        def __init__(self, point, sn="s1"):
+            self._p = point
+            self.device_sn_value = sn
+            self.host_value = "192.168.8.2"
+
+        @property
+        def device_sn(self):
+            return self.device_sn_value
+
+        @property
+        def host(self):
+            return self.host_value
+
+        async def read(self):
+            return self._p
+
+        async def open(self):
+            return None
+
+        async def close(self):
+            return None
+
+        async def probe(self):
+            return True
+
+    def mk(rsrp, lon, lat):
+        return TrackPoint(
+            timestamp=datetime(2026, 11, 22, 15, 0, 0),
+            longitude=lon, latitude=lat, rsrp=rsrp, sinr=10,
+        )
+
+    dual._primary = _Fake(mk(-85, None, None), sn="MAIN")
+    dual._secondary = _Fake(mk(-90, 119.9, 32.9), sn="SEC")
+    dual._secondary_ready = True
+    dual._last_gps = None
+
+    # 未读从 CPE 前：补坐标计数 0，无最近坐标
+    st0 = dual.secondary_status
+    assert st0["ready"] is True
+    assert st0["gps_fix_count"] == 0
+    assert st0["last_lon"] is None
+
+    # 主无 GPS 读一次后：从 CPE 补坐标，计数 +1，最近坐标被记录
+    asyncio.run(dual.read())
+    st1 = dual.secondary_status
+    assert st1["gps_fix_count"] == 1
+    assert st1["last_lon"] == 119.9
+    assert st1["last_lat"] == 32.9
+    assert st1["error"] is None
+
+
 def test_apply_cpe_settings_keeps_dual_cpe_source_type():
     """连接主 CPE 后，若当前是「双 CPE」，数据源类型应保持 dual_cpe 而非切回 cpe。"""
     from app.config import SourceType, settings
