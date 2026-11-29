@@ -12,14 +12,15 @@
 #   - 失败时自动清理 chroot 挂载点，不残留
 #
 # 可选环境变量：
-#   DEBIAN_MIRROR                   debootstrap 镜像（默认已指向 archive.debian.org）
-#   DEBIAN_ARCHIVE_MIRROR           chroot 内 apt 主源（默认 archive.debian.org/debian）
-#   DEBIAN_ARCHIVE_SECURITY_MIRROR  chroot 内 security 源（默认 archive.debian.org/debian-security）
+#   DEBIAN_MIRROR                   debootstrap 镜像（默认 https://mirrors.ustc.edu.cn/debian，
+#                                   国内快；可换 archive.debian.org/debian）
+#   DEBIAN_ARCHIVE_MIRROR           chroot 内 apt 主源（默认 ustc 国内镜像）
+#   DEBIAN_ARCHIVE_SECURITY_MIRROR  chroot 内 security 源（默认 ustc 国内镜像）
 #   SKIP_APT_UPDATE                 置 1 跳过 chroot 内 apt update（依赖已装好的重复打包加速）
 #
 # 重要：麒麟桌面 V10 的 glibc 是 2.31，必须用 Debian 11 (bullseye) 构建；
-# 而 bullseye 已于 2026-08-31 EOL，包转入 archive.debian.org。本脚本已
-# 自动使用 archive 源，无需手动干预。
+# bullseye 已 EOL（2026-08-31），官方源撤包，但国内镜像仍保留 main/security
+# 包，本脚本默认走国内镜像加速。
 
 set -euo pipefail
 
@@ -27,8 +28,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(tr -d '\r' < "$ROOT/VERSION" | head -n1)"
 ARCH="$(dpkg --print-architecture)"
 CHROOT="/srv/chroot-debian11"
-# bullseye 已 EOL（2026-08-31），debootstrap 也必须从 archive 拉，否则拉不到。
-MIRROR="${DEBIAN_MIRROR:-http://archive.debian.org/debian}"
+# bullseye 已 EOL（2026-08-31），官方 deb.debian.org 已撤包。但国内镜像
+# （ustc/aliyun 等）仍保留 bullseye 的 main/security 包，速度远快于国外
+# archive.debian.org。默认走国内镜像，可用 DEBIAN_MIRROR 覆盖为 archive。
+MIRROR="${DEBIAN_MIRROR:-https://mirrors.ustc.edu.cn/debian}"
 OUT="$ROOT/../release"
 SRC_IN="/opt/cpe-src"
 VENV_IN="/opt/cpe-venv"
@@ -61,23 +64,21 @@ else
 fi
 
 # 写死 chroot 的 apt 源。
-# 关键：Debian 11 bullseye 已于 2026-08-31 EOL，其包已从常规镜像撤下、转入
-# archive.debian.org。若继续用 mirrors.tuna 的 bullseye 常规源，apt update
-# 会 404/403，导致 GTK/WebKit 图形运行时装不上，PyInstaller 收集不到库，
-# 最终产出 16MB 的缺库坏包（v2.13.0 的教训）。
+# 关键：Debian 11 bullseye 已于 2026-08-31 EOL，官方源撤包；但国内镜像
+# （ustc/aliyun 等）仍保留 bullseye 的 main/security 包，速度远快于国外
+# archive.debian.org。默认走国内镜像，可用环境变量覆盖为 archive 源。
 #
 # 特别地，libwebkit2gtk-4.0-37 / gir1.2-webkit2-4.0 的 bullseye 版本标记为
-# [security]，实际文件在 bullseye-security 源里（不在 main），EOL 后该源也
-# 转到了 archive.debian.org/debian-security。这里必须同时配 security 源，
-# 否则 webkit 永远装不上。
+# [security]，实际文件在 bullseye-security 源里（不在 main）。必须同时配
+# security 源，否则 webkit 永远装不上。
 #
 # 统一用 [trusted=yes] 跳过 EOL 后已过期的 Release 签名校验（否则 apt 报
 # EXPKEYSIG 拒绝安装）。
-echo "[2.5/6] 配置 chroot apt 源（bullseye 已 EOL，改用 archive.debian.org）..."
+echo "[2.5/6] 配置 chroot apt 源（国内镜像，保留 bullseye security 源）..."
 sudo tee "$CHROOT/etc/apt/sources.list" > /dev/null <<EOF
-deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-http://archive.debian.org/debian} bullseye main
-deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-http://archive.debian.org/debian} bullseye-updates main
-deb [trusted=yes] ${DEBIAN_ARCHIVE_SECURITY_MIRROR:-http://archive.debian.org/debian-security} bullseye-security main
+deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-https://mirrors.ustc.edu.cn/debian} bullseye main
+deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-https://mirrors.ustc.edu.cn/debian} bullseye-updates main
+deb [trusted=yes] ${DEBIAN_ARCHIVE_SECURITY_MIRROR:-https://mirrors.ustc.edu.cn/debian-security} bullseye-security main
 EOF
 # pip 也走国内镜像
 sudo mkdir -p "$CHROOT/root/.pip"
