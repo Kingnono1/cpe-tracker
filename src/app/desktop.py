@@ -303,6 +303,22 @@ class DesktopApi:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": path}
 
+    def write_binary(self, path: str, b64: str) -> dict[str, object]:
+        """把导出的二进制内容（base64）写入用户选定的文件。
+
+        统一导出 xlsx 是二进制格式，前端拿到 blob 后转 base64 传进来，
+        这里解码落盘，绕过 WebKitGTK 不支持 <a download> 的限制。
+        """
+        import base64
+
+        try:
+            data = base64.b64decode(b64)
+            Path(path).write_bytes(data)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("写入导出二进制文件失败")
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "path": path}
+
 
 def run_window_mode(preferred_port: int) -> int:
     """启动服务并用 pywebview 独立窗口显示；失败时退回浏览器。"""

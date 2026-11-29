@@ -487,3 +487,119 @@ def test_favorites_import_path(tmp_path):
         "/api/v1/favorites/import-path", json={"path": str(tmp_path / "nope.csv")}
     )
     assert r_missing.status_code == 400
+
+
+def test_sectors_crud(tmp_path):
+    """扇区：保存、列表、删除。"""
+    repo = SQLiteRepository(tmp_path / "sect.db")
+    created = asyncio.run(
+        repo.save_sector(
+            {"name": "", "lon": 118.8183, "lat": 31.8746, "azimuth": 120, "angle": 65, "radius_m": 500}
+        )
+    )
+    assert created["id"] is not None
+    assert created["azimuth"] == 120
+
+    items = asyncio.run(repo.list_sectors())
+    assert len(items) == 1
+    assert items[0]["radius_m"] == 500
+
+    assert asyncio.run(repo.delete_sector(created["id"])) is True
+    assert asyncio.run(repo.list_sectors()) == []
+
+
+def test_sectors_replace(tmp_path):
+    """统一导入用 replace_sectors 整体替换。"""
+    repo = SQLiteRepository(tmp_path / "sect2.db")
+    asyncio.run(
+        repo.save_sector(
+            {"name": "old", "lon": 1, "lat": 2, "azimuth": 0, "angle": 60, "radius_m": 100}
+        )
+    )
+    n = asyncio.run(
+        repo.replace_sectors(
+            [
+                {"name": "a", "lon": 118.8, "lat": 31.8, "azimuth": 90, "angle": 65, "radius_m": 300},
+                {"name": "b", "lon": 118.9, "lat": 31.9, "azimuth": 180, "angle": 90, "radius_m": 400},
+            ]
+        )
+    )
+    assert n == 2
+    items = asyncio.run(repo.list_sectors())
+    assert len(items) == 2
+    names = {it["name"] for it in items}
+    assert names == {"a", "b"}
+
+
+def test_backup_xlsx_roundtrip(tmp_path):
+    """统一 xlsx：收藏/轨迹/扇区三 sheet 往返。"""
+    from app.api.v1.backup import _build_workbook, _parse_workbook
+
+    favs = [{"t": "x", "lon": 1.1, "lat": 2.2, "rsrp": -90, "sinr": 10, "pci": 100, "dist_m": 50, "note": "n1"}]
+    tracks = [{
+        "t": "2026-11-29", "lon": 1.1, "lat": 2.2, "alt": 10, "pci": 100, "freq": "n1",
+        "rsrp": -90, "sinr": 10, "rsrq": -5, "rssi": -60, "acc": 5,
+        "valid": True, "gap": False, "sid": "s1", "sn": "sn1", "crs": "wgs84",
+    }]
+    sectors = [{"name": "a", "lon": 1.1, "lat": 2.2, "azimuth": 120, "angle": 65, "radius_m": 500}]
+
+    data = _build_workbook(favs, tracks, sectors)
+    f, t, s = _parse_workbook(data)
+    assert len(f) == 1 and f[0]["note"] == "n1" and f[0]["pci"] == 100
+    assert len(t) == 1 and t[0]["sn"] == "sn1" and t[0]["crs"] == "wgs84"
+    assert len(s) == 1 and s[0]["azimuth"] == 120 and s[0]["radius_m"] == 500
+
+
+def test_backup_export_import_endpoints(tmp_path):
+    """统一导出/导入 HTTP 接口走通（含收藏落库、扇区替换、轨迹返回）。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.v1.backup import router as backup_router
+
+    repo = SQLiteRepository(tmp_path / "bk.db")
+    asyncio.run(
+        repo.add_favorite({"t": None, "lon": 118.8183, "lat": 31.8746, "note": "路口"})
+    )
+    asyncio.run(
+        repo.save_sector(
+            {"name": "", "lon": 118.8183, "lat": 31.8746, "azimuth": 0, "angle": 65, "radius_m": 500}
+        )
+    )
+
+    app = FastAPI()
+    app.include_router(backup_router, prefix="/api/v1")
+    app.state.repo = repo
+
+    # 用假 collector 提供 flush_pending 与状态
+    class _FakeCollector:
+        async def flush_pending(self):
+            return None
+
+    app.state.collector = _FakeCollector()
+
+    client = TestClient(app)
+    r = client.get("/api/v1/backup/export.xlsx")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+    # 导出文件落盘后走 import-path 导入到一个干净 repo
+    xlsx_path = tmp_path / "backup.xlsx"
+    xlsx_path.write_bytes(r.content)
+
+    repo2 = SQLiteRepository(tmp_path / "bk2.db")
+    app2 = FastAPI()
+    app2.include_router(backup_router, prefix="/api/v1")
+    app2.state.repo = repo2
+    client2 = TestClient(app2)
+
+    r2 = client2.post("/api/v1/backup/import-path", json={"path": str(xlsx_path)})
+    assert r2.status_code == 200
+    body = r2.json()
+    assert body["favorites"] >= 1
+    assert body["sector_count"] >= 1
+    assert len(asyncio.run(repo2.list_favorites())) >= 1
+    assert len(asyncio.run(repo2.list_sectors())) >= 1
+

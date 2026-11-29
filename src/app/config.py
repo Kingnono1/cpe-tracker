@@ -177,7 +177,10 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     data_dir: Path = Field(default=data_root() / "data")
     db_filename: str = "cell_data.db"
-    csv_enabled: bool = Field(default=True, description="是否同时落 CSV")
+    csv_enabled: bool = Field(
+        default=False,
+        description="是否同时落 CSV（已改用 SQLite 持久化，CSV 为冗余，默认关闭）",
+    )
     store_crs: CRS = Field(
         default=CRS.WGS84,
         description="落库坐标系。建议存 WGS84 原始值，前端按底图需要再转换（无损）",

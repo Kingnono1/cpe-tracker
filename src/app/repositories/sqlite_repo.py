@@ -56,6 +56,17 @@ CREATE TABLE IF NOT EXISTS favorites (
     dist_m      REAL,
     note        TEXT    DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS sectors (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT    NOT NULL,
+    name        TEXT    DEFAULT '',
+    lon         REAL    NOT NULL,
+    lat         REAL    NOT NULL,
+    azimuth     REAL    NOT NULL,
+    angle       REAL    NOT NULL,
+    radius_m    REAL    NOT NULL
+);
 """
 
 _INSERT = """
@@ -463,6 +474,112 @@ class SQLiteRepository:
     async def delete_favorite(self, favorite_id: int) -> bool:
         """删除一个轨迹点收藏。"""
         return await asyncio.to_thread(self._delete_favorite_sync, favorite_id)
+
+    # ------------------------------------------------------------------
+    # 辐射扇区
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _sector_dict(row: tuple[Any, ...]) -> dict[str, Any]:
+        """把 sectors 表的一行转成 API/前端共用的字典。"""
+        return {
+            "id": row[0],
+            "created_at": row[1],
+            "name": row[2] or "",
+            "lon": row[3],
+            "lat": row[4],
+            "azimuth": row[5],
+            "angle": row[6],
+            "radius_m": row[7],
+        }
+
+    def _save_sector_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        """同步新增一个扇区并返回完整记录。"""
+        created_at = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute(
+                """
+                INSERT INTO sectors
+                    (created_at, name, lon, lat, azimuth, angle, radius_m)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    created_at,
+                    data.get("name") or "",
+                    data["lon"],
+                    data["lat"],
+                    data["azimuth"],
+                    data["angle"],
+                    data["radius_m"],
+                ),
+            )
+            row = conn.execute(
+                "SELECT id, created_at, name, lon, lat, azimuth, angle, radius_m"
+                " FROM sectors WHERE id = ?",
+                (cur.lastrowid,),
+            ).fetchone()
+            conn.commit()
+        return self._sector_dict(row)
+
+    async def save_sector(self, data: dict[str, Any]) -> dict[str, Any]:
+        """持久化一个辐射扇区。"""
+        return await asyncio.to_thread(self._save_sector_sync, data)
+
+    def _list_sectors_sync(self) -> list[dict[str, Any]]:
+        """同步读取全部扇区，按创建时间倒序。"""
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT id, created_at, name, lon, lat, azimuth, angle, radius_m"
+                " FROM sectors ORDER BY id DESC"
+            ).fetchall()
+        return [self._sector_dict(row) for row in rows]
+
+    async def list_sectors(self) -> list[dict[str, Any]]:
+        """读取全部辐射扇区。"""
+        return await asyncio.to_thread(self._list_sectors_sync)
+
+    def _delete_sector_sync(self, sector_id: int) -> bool:
+        """同步删除扇区，返回是否命中记录。"""
+        with self._lock:
+            conn = self._conn()
+            cur = conn.execute("DELETE FROM sectors WHERE id = ?", (sector_id,))
+            conn.commit()
+        return cur.rowcount > 0
+
+    async def delete_sector(self, sector_id: int) -> bool:
+        """删除一个辐射扇区。"""
+        return await asyncio.to_thread(self._delete_sector_sync, sector_id)
+
+    async def replace_sectors(self, items: list[dict[str, Any]]) -> int:
+        """清空并批量写入扇区（用于统一导入时按文件整体还原）。"""
+        return await asyncio.to_thread(self._replace_sectors_sync, items)
+
+    def _replace_sectors_sync(self, items: list[dict[str, Any]]) -> int:
+        created_at = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            conn = self._conn()
+            conn.execute("DELETE FROM sectors")
+            conn.executemany(
+                """
+                INSERT INTO sectors
+                    (created_at, name, lon, lat, azimuth, angle, radius_m)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        created_at,
+                        (it.get("name") or ""),
+                        it["lon"],
+                        it["lat"],
+                        it["azimuth"],
+                        it["angle"],
+                        it["radius_m"],
+                    )
+                    for it in items
+                ],
+            )
+            conn.commit()
+        return len(items)
 
     def close(self) -> None:
         """关闭当前线程的连接。"""

@@ -141,6 +141,7 @@
             </div>
             <div class="row">
               <button class="btn primary" id="btnSectorApply" title="按输入参数绘制扇区">绘制</button>
+              <button class="btn fixed" id="btnSectorSave" title="保存当前扇区到数据库，重启后自动恢复">💾 保存</button>
               <button class="btn fixed" id="btnSectorClear" title="清除扇区">清除</button>
             </div>
             <div class="hint" id="sectorHint">经纬度为距离参考点；悬停轨迹点可查看直线距离</div>
@@ -254,7 +255,12 @@
               <button class="btn" id="btnExportKml" title="导出为 KML，可导入奥维互动地图 / Google Earth，轨迹按信号质量分段着色">🌐 KML</button>
               <button class="btn danger fixed" id="btnClear" title="清空画布上的轨迹">🗑</button>
             </div>
+            <div class="row" style="margin-top:6px">
+              <button class="btn primary" id="btnBackupExport" title="把收藏、轨迹、扇区统一导出为一个 Excel 文件">📦 统一导出</button>
+              <button class="btn fixed" id="btnBackupImport" title="从一个 Excel 文件统一导入收藏、轨迹、扇区">📥 统一导入</button>
+            </div>
             <input type="file" id="csvFile" accept=".csv" />
+            <input type="file" id="backupFile" accept=".xlsx" hidden />
           </div>
 
           <div class="divider"></div>

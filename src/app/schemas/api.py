@@ -172,6 +172,30 @@ class FavoriteListResponse(BaseModel):
     items: list[FavoriteInfo]
 
 
+class SectorCreateRequest(BaseModel):
+    """保存一个辐射扇区；经纬度统一使用 WGS84。"""
+
+    name: str = Field(default="", max_length=128, description="扇区名称")
+    lon: float = Field(ge=-180, le=180, description="基点经度")
+    lat: float = Field(ge=-90, le=90, description="基点纬度")
+    azimuth: float = Field(ge=0, le=360, description="朝向角（度）")
+    angle: float = Field(gt=0, le=360, description="夹角（度）")
+    radius_m: float = Field(gt=0, description="辐射半径（米）")
+
+
+class SectorInfo(SectorCreateRequest):
+    """一条已持久化的辐射扇区。"""
+
+    id: int
+    created_at: str
+
+
+class SectorListResponse(BaseModel):
+    """扇区列表。"""
+
+    items: list[SectorInfo]
+
+
 class HealthResponse(BaseModel):
     """健康检查。"""
 

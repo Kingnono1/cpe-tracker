@@ -315,6 +315,41 @@ class CollectorService:
         self._interval_changed.set()
         await self._bc.send_status(self.status().model_dump(mode="json"))
 
+    async def apply_cpe2_settings(
+        self,
+        *,
+        host: str,
+        username: str,
+        password_enc: str | None = None,
+    ) -> None:
+        """热更新从 CPE 连接参数，并重建运行中的数据源。
+
+        双 CPE 模式下，从 CPE 的地址/凭据在 ``DualCPESource`` 构造时读入，
+        运行中换从 CPE 若只改 ``settings.cpe2_*`` 而不重建源，采集循环仍会
+        用旧的 ``_secondary`` 源连旧 IP，表现就是「换了从 CPE 却一直报旧地址错误」。
+        这里改完字段后关闭并置空当前源，由采集循环按新参数重建。
+
+        Args:
+            host: 从 CPE 设备 IP 或主机名
+            username: 从 CPE 登录用户名
+            password_enc: 新的从 CPE 密码密文；None 表示沿用已保存的密码
+        """
+        self._s.cpe2_host = host
+        self._s.cpe2_username = username
+        if password_enc:
+            self._s.cpe2_password_enc = password_enc
+
+        # 换从 CPE 不新开路测会话（已采的点仍属本次路测，导出不归零）。
+        await self.flush_pending()
+        if self._source is not None:
+            await self._source.close()
+            self._source = None
+        self._healthy = False
+        self._last_error = None
+        self._last_valid = None
+        self._interval_changed.set()
+        await self._bc.send_status(self.status().model_dump(mode="json"))
+
     # ------------------------------------------------------------------
     # 控制
     # ------------------------------------------------------------------

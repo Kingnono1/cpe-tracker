@@ -206,7 +206,7 @@ async def set_cpe_config(
 
 @router.post("/cpe2/config", response_model=CpeTestResponse, summary="保存并测试从 CPE 连接")
 async def set_cpe2_config(
-    body: Cpe2ConfigRequest, settings: SettingsDep
+    body: Cpe2ConfigRequest, settings: SettingsDep, collector: CollectorDep
 ) -> CpeTestResponse:
     """保存从 CPE 的连接参数（双 CPE 模式），并按需立即试连。
 
@@ -215,6 +215,7 @@ async def set_cpe2_config(
     Args:
         body: 从 CPE 连接参数
         settings: 全局配置
+        collector: 采集调度器（试连成功后重建数据源，让新地址立即生效）
 
     Returns:
         连接测试结果。
@@ -295,7 +296,12 @@ async def set_cpe2_config(
         elapsed = (time.perf_counter() - t0) * 1000
 
     if ok and body.connect:
-        message += "，已保存从 CPE 参数（切到「双CPE」数据源后生效）"
+        # 试连成功后重建运行中的数据源：否则采集循环仍持有旧的从 CPE 源，
+        # 继续用旧 IP 连（表现就是「换了从 CPE 却一直报旧地址错误」）。
+        await collector.apply_cpe2_settings(
+            host=host, username=username, password_enc=effective_enc
+        )
+        message += "，已更新从 CPE 参数并重建数据源"
     elif ok:
         message += "（仅保存配置）"
 

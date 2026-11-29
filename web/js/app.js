@@ -1348,6 +1348,9 @@
 
     if (opts.notify) {
       rememberSectorInputs();
+      // 点「绘制」是明确操作：落库持久化，重启后自动恢复；
+      // 输入框实时预览（opts.notify 为空）不落库，避免频繁写库。
+      persistSector(sec);
     }
 
     hint.className = 'hint ok';
@@ -1500,6 +1503,7 @@
     $('btnSectorApply').addEventListener('click', function () {
       applySector({ notify: true, center: true });
     });
+    $('btnSectorSave').addEventListener('click', saveCurrentSector);
     $('btnSectorClear').addEventListener('click', function () {
       engine.clearSectors();
       var h = $('sectorHint');
@@ -1560,6 +1564,15 @@
     });
 
     $('btnExportKml').addEventListener('click', exportKml);
+
+    // 统一导入导出（收藏 + 轨迹 + 扇区）
+    $('btnBackupExport').addEventListener('click', exportBackup);
+    $('btnBackupImport').addEventListener('click', importBackup);
+    $('backupFile').addEventListener('change', function () {
+      var f = this.files && this.files[0];
+      if (!f) return;
+      importBackupFile(f);
+    });
 
     // 缩放控件
     $('btnZoomIn').addEventListener('click', function () { engine.setZoom(engine.zoom + 1); });
@@ -2013,6 +2026,171 @@
       .catch(function () { /* 后端未就绪时保留当前列表 */ });
   }
 
+  /* ================================================================
+     辐射扇区持久化：保存 / 启动恢复
+     ================================================================ */
+  function loadSectors() {
+    return getJson(BASE + '/sectors')
+      .then(function (d) {
+        var items = (d && d.items) || [];
+        if (!items.length) return;
+        // 只恢复最近一个（与前端「唯一扇区」语义一致）
+        var s = items[0];
+        engine.setSector({
+          lon: s.lon, lat: s.lat,
+          azimuth: s.azimuth, angle: s.angle, radiusM: s.radius_m
+        });
+        $('sectorLon').value = Number(s.lon).toFixed(6);
+        $('sectorLat').value = Number(s.lat).toFixed(6);
+        $('sectorAzimuth').value = String(s.azimuth);
+        $('sectorAngle').value = String(s.angle);
+        $('sectorRadius').value = String(s.radius_m);
+        var hint = $('sectorHint');
+        hint.className = 'hint ok';
+        hint.textContent = '已恢复扇区：朝向 ' + fmtAngle(s.azimuth) + '° · 夹角 ' +
+          fmtAngle(s.angle) + '° · 半径 ' + fmtDist(s.radius_m);
+      })
+      .catch(function () { /* 后端未就绪时忽略 */ });
+  }
+
+  /** 把当前扇区持久化到后端（整体替换，保持唯一扇区语义）。 */
+  function persistSector(sec) {
+    postJson(BASE + '/sectors', {
+      name: '',
+      lon: sec.lon, lat: sec.lat,
+      azimuth: sec.azimuth, angle: sec.angle, radius_m: sec.radiusM
+    })
+      .then(function () { /* 静默保存，不打断操作 */ })
+      .catch(function () { /* 后端未就绪时忽略，扇区仍可正常绘制 */ });
+  }
+
+  function saveCurrentSector() {
+    var sec = engine.sectors && engine.sectors[0];
+    if (!sec) {
+      toast('请先绘制扇区再保存', 'err');
+      return;
+    }
+    var btn = $('btnSectorSave');
+    btn.disabled = true;
+    postJson(BASE + '/sectors', {
+      name: '',
+      lon: sec.lon, lat: sec.lat,
+      azimuth: sec.azimuth, angle: sec.angle, radius_m: sec.radiusM
+    })
+      .then(function () { toast('扇区已保存，重启后自动恢复', 'ok'); })
+      .catch(function (e) { toast((e && e.message) || '扇区保存失败', 'err'); })
+      .finally(function () { btn.disabled = false; });
+  }
+
+  /* ================================================================
+     统一导入导出（收藏 + 轨迹 + 扇区 → 一个 xlsx）
+     ================================================================ */
+  async function exportBackup() {
+    var btn = $('btnBackupExport');
+    btn.disabled = true;
+    try {
+      var resp = await fetch(BASE + '/backup/export.xlsx');
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      var blob = await resp.blob();
+      var stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      var filename = 'cpe_backup_' + stamp + '.xlsx';
+      var mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+      var api = window.pywebview && window.pywebview.api;
+      if (api && api.choose_save_path) {
+        var r = await api.choose_save_path(filename);
+        if (!r || r.canceled) return;
+        if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
+        var arr = new Uint8Array(await blob.arrayBuffer());
+        var b64 = '';
+        for (var i = 0; i < arr.length; i += 0x8000) {
+          b64 += String.fromCharCode.apply(null, arr.subarray(i, i + 0x8000));
+        }
+        var w = await api.write_binary(r.path, btoa(b64));
+        if (!w || !w.ok) throw new Error((w && w.error) || '写入文件失败');
+        toast('已导出：' + r.path, 'ok');
+        return;
+      }
+
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      toast('已导出统一备份 xlsx', 'ok');
+    } catch (e) {
+      toast((e && e.message) || '导出失败', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function applyBackupImport(d) {
+    // 轨迹：渲染到画布
+    if (d.tracks && d.tracks.length) {
+      engine.setPoints(d.tracks);
+      engine.fitPoints();
+      state.lastPt = d.tracks[d.tracks.length - 1];
+      state.totalDist = 0;
+      updateEmpty();
+    }
+    // 扇区：恢复最近一个
+    if (d.sectors && d.sectors.length) {
+      var s = d.sectors[0];
+      engine.setSector({
+        lon: s.lon, lat: s.lat,
+        azimuth: s.azimuth, angle: s.angle, radiusM: s.radius_m
+      });
+    }
+    // 收藏：重新拉取
+    loadFavorites();
+    toast('导入完成：收藏 ' + d.favorites + ' 条 · 轨迹 ' + d.track_count +
+      ' 点 · 扇区 ' + d.sector_count + ' 个', 'ok');
+  }
+
+  async function importBackup() {
+    var btn = $('btnBackupImport');
+    var api = window.pywebview && window.pywebview.api;
+    btn.disabled = true;
+    try {
+      if (api && api.choose_open_path) {
+        var r = await api.choose_open_path(['Excel 文件 (*.xlsx)', '所有文件 (*.*)']);
+        if (!r || r.canceled) return;
+        if (!r.ok) throw new Error(r.error || '打开失败');
+        var d = await postJson(BASE + '/backup/import-path', { path: r.path });
+        applyBackupImport(d);
+      } else {
+        $('backupFile').click();
+      }
+    } catch (e) {
+      toast((e && e.message) || '导入失败', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function importBackupFile(file) {
+    if (!file) return;
+    var fd = new FormData();
+    fd.append('file', file);
+    var btn = $('btnBackupImport');
+    btn.disabled = true;
+    fetch(BASE + '/backup/import', { method: 'POST', body: fd })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (!r.ok) throw new Error((d && d.detail) ? String(d.detail) : ('HTTP ' + r.status));
+          return d;
+        });
+      })
+      .then(function (d) { applyBackupImport(d); })
+      .catch(function (e) { toast((e && e.message) || '导入失败', 'err'); })
+      .finally(function () {
+        btn.disabled = false;
+        $('backupFile').value = '';
+      });
+  }
+
   async function saveFavorite() {
     if (!favoriteDraft) return;
     var btn = $('btnFavoriteSave');
@@ -2260,6 +2438,7 @@
     loadSession().then(backfillHistory).catch(function () { backfillHistory(); });
     loadCpeConfig();
     loadFavorites();
+    loadSectors();
     connect();
 
     var initial = '';
