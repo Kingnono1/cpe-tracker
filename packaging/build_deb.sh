@@ -50,8 +50,10 @@ python3 "$ROOT/packaging/patch_pywebview.py"
 
 python3 -m PyInstaller --noconfirm --clean --onedir --name cpe-tracker \
     --paths "$ROOT/src" \
+    --additional-hooks-dir "$ROOT/packaging/hooks" \
     --collect-submodules uvicorn \
     --collect-submodules webview \
+    --collect-submodules gi \
     --hidden-import webview.platforms.gtk \
     --hidden-import gi \
     --hidden-import gi.repository.Gtk \
@@ -59,6 +61,7 @@ python3 -m PyInstaller --noconfirm --clean --onedir --name cpe-tracker \
     --hidden-import gi.repository.Gio \
     --hidden-import gi.repository.GLib \
     --hidden-import gi.repository.WebKit2 \
+    --hidden-import gi.repository.JavaScriptCore \
     --hidden-import gi.repository.Soup \
     --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide2 --exclude-module PySide6 \
     --add-data "$ROOT/web:web" \

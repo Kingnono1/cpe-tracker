@@ -114,6 +114,7 @@ fi
 apt-get install -y --no-install-recommends \
     python3 python3-venv python3-pip dpkg-dev binutils \
     libpython3.9 ca-certificates curl \
+    python3-gi \
     libgtk-3-0 gir1.2-gtk-3.0 \
     libwebkit2gtk-4.0-37 gir1.2-webkit2-4.0 \
     gir1.2-soup-2.4 \
@@ -148,6 +149,18 @@ if [ "$MISSING_GFX" -ne 0 ]; then
     echo "        然后重新运行本脚本。"
     exit 1
 fi
+
+# 关键自检 2：Python 层必须能 import gi（依赖 python3-gi 包），否则
+# PyInstaller 的 --hidden-import gi / get_gi_typelibs 都无从收集，
+# 即使上面的 .so/.typelib 文件都在，_internal 里照样没有 gi 模块。
+if ! python3 -c "import gi; import gi.repository.Gtk; import gi.repository.WebKit2" 2>/dev/null; then
+    echo ""
+    echo "  [ERR] chroot 内 Python 无法 import gi / gi.repository.Gtk / WebKit2！"
+    echo "        这是缺少 python3-gi 包导致的。即使 .so/.typelib 文件存在，"
+    echo "        PyInstaller 也收集不到 gi 模块和 GTK 库。请确认已安装 python3-gi。"
+    exit 1
+fi
+echo "      [ OK ] Python 可 import gi / gi.repository.Gtk / gi.repository.WebKit2"
 
 # 独立 venv 装 PyInstaller 及项目依赖。
 # venv 存在也强制跑一次 pip install：pip 会跳过已满足的包（成本低），
