@@ -157,6 +157,13 @@ cat > "$INFO" <<EOF
 - SHA256：\`$SHA256\`
 - 文件大小：$(printf "%'d" "$SIZE") 字节
 
+## 本版新增
+
+- 修复麒麟（Kylin/UKUI）安装后「图标消失」与「打开是网页版」问题。
+  - 补全 GTK/WebKit 图形运行时，独立窗口正常弹出、不再降级浏览器；
+  - 图标铺到 hicolor 16~256 多尺寸目录，覆盖麒麟菜单/任务栏/桌面查找；
+  - 启动与 postinst 清理 UKUI 图标缓存，升级后图标立即生效。
+
 ## 安装
 
 \`\`\`bash
@@ -166,9 +173,63 @@ sudo apt-get install -y ./$(basename "$DEB")
 安装后从应用菜单启动，或运行 \`cpe-tracker\`。
 EOF
 
+# ---- 7. 构建后校验（防止再次出现缺图形运行时/缺图标的坏包） ----
+echo ""
+echo "[DEB] 校验产物完整性 ..."
+VERIFY_WORK="$(mktemp -d)"
+VERIFY_DEBROOT="$VERIFY_WORK/root"
+FAIL=0
+
+dpkg-deb -x "$DEB" "$VERIFY_DEBROOT"
+INTERNAL="$VERIFY_DEBROOT/opt/cpe-tracker/_internal"
+
+# 7.1 大小下限：完整图形运行时的包应 > 40MB（缺库时只有 ~16MB）
+MIN_SIZE=$((40 * 1024 * 1024))
+if [ "$SIZE" -lt "$MIN_SIZE" ]; then
+    echo "  [FAIL] deb 仅 $(printf "%'d" "$SIZE") 字节（< 40MB），疑似缺 GTK/WebKit 图形运行时！"
+    FAIL=1
+else
+    echo "  [ OK ] deb 大小 $(printf "%'d" "$SIZE") 字节，图形运行时应已打包"
+fi
+
+# 7.2 关键图形运行时：gi 模块 + GTK 动态库
+for needle in "gi" "libgtk-3.so.0" "libgdk-3.so.0"; do
+    if [ -e "$INTERNAL/$needle" ]; then
+        echo "  [ OK ] 含 $needle"
+    else
+        echo "  [FAIL] 缺少 $needle"
+        FAIL=1
+    fi
+done
+
+# 7.3 gi typelib（pywebview GTK 后端必需）
+if [ -d "$INTERNAL/gi_typelibs" ] && [ -n "$(ls -A "$INTERNAL/gi_typelibs" 2>/dev/null)" ]; then
+    echo "  [ OK ] gi_typelibs 非空（$(ls "$INTERNAL/gi_typelibs" | wc -l) 个）"
+else
+    echo "  [FAIL] gi_typelibs 缺失或为空"
+    FAIL=1
+fi
+
+# 7.4 图标多尺寸
+ICON_CNT=$(find "$VERIFY_DEBROOT/usr/share/icons/hicolor" -name "cpe-tracker.png" 2>/dev/null | wc -l)
+if [ "$ICON_CNT" -ge 7 ]; then
+    echo "  [ OK ] 图标已铺到 hicolor 多尺寸目录（$ICON_CNT 个）"
+else
+    echo "  [FAIL] 图标仅 $ICON_CNT 个尺寸目录（应 >=7），麒麟可能图标消失"
+    FAIL=1
+fi
+
+rm -rf "$VERIFY_WORK"
+
+if [ "$FAIL" -ne 0 ]; then
+    echo ""
+    echo "[DEB] ❌ 校验未通过，产物可能缺失图形运行时或图标，请检查后重新构建。"
+    exit 1
+fi
+
 echo ""
 echo "=================================================="
-echo "[DEB] ✅ 构建完成！产物："
+echo "[DEB] ✅ 构建完成且校验通过！产物："
 echo "  deb:   $DEB"
 echo "  sha:   $DEB.sha256"
 echo "  info:  $INFO"
