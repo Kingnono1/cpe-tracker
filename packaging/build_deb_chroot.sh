@@ -12,15 +12,13 @@
 #   - 失败时自动清理 chroot 挂载点，不残留
 #
 # 可选环境变量：
-#   DEBIAN_MIRROR                   debootstrap 镜像（默认 https://mirrors.ustc.edu.cn/debian，
-#                                   国内快；可换 archive.debian.org/debian）
-#   DEBIAN_ARCHIVE_MIRROR           chroot 内 apt 主源（默认 ustc 国内镜像）
-#   DEBIAN_ARCHIVE_SECURITY_MIRROR  chroot 内 security 源（默认 ustc 国内镜像）
-#   SKIP_APT_UPDATE                 置 1 跳过 chroot 内 apt update（依赖已装好的重复打包加速）
+#   DEBIAN_MIRROR          debootstrap 镜像（默认 https://mirrors.aliyun.com/debian，国内快）
+#   DEBIAN_ARCHIVE_MIRROR  chroot 内 apt 源（默认 aliyun 国内镜像）
+#   SKIP_APT_UPDATE        置 1 跳过 chroot 内 apt update（依赖已装好的重复打包加速）
 #
-# 重要：麒麟桌面 V10 的 glibc 是 2.31，必须用 Debian 11 (bullseye) 构建；
-# bullseye 已 EOL（2026-08-31），官方源撤包，但国内镜像仍保留 main/security
-# 包，本脚本默认走国内镜像加速。
+# 重要：麒麟桌面 V10 的 glibc 是 2.31，必须用 Debian 11 (bullseye) 构建。
+# bullseye 已 EOL（2026-08-31）：国内镜像的 security 二进制已被删（404），
+# 但 aliyun 的 main 已合并 security 更新包、文件完整，故默认单用 aliyun main。
 
 set -euo pipefail
 
@@ -28,10 +26,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(tr -d '\r' < "$ROOT/VERSION" | head -n1)"
 ARCH="$(dpkg --print-architecture)"
 CHROOT="/srv/chroot-debian11"
-# bullseye 已 EOL（2026-08-31），官方 deb.debian.org 已撤包。但国内镜像
-# （ustc/aliyun 等）仍保留 bullseye 的 main/security 包，速度远快于国外
-# archive.debian.org。默认走国内镜像，可用 DEBIAN_MIRROR 覆盖为 archive。
-MIRROR="${DEBIAN_MIRROR:-https://mirrors.ustc.edu.cn/debian}"
+# bullseye 已 EOL（2026-08-31），官方 deb.debian.org 已撤包。实测 aliyun 的
+# bullseye main 仍保留全部包（含合并的 security 更新包），文件完整、国内快。
+# 默认走 aliyun，可用 DEBIAN_MIRROR 覆盖为 archive.debian.org。
+MIRROR="${DEBIAN_MIRROR:-https://mirrors.aliyun.com/debian}"
 OUT="$ROOT/../release"
 SRC_IN="/opt/cpe-src"
 VENV_IN="/opt/cpe-venv"
@@ -64,21 +62,23 @@ else
 fi
 
 # 写死 chroot 的 apt 源。
-# 关键：Debian 11 bullseye 已于 2026-08-31 EOL，官方源撤包；但国内镜像
-# （ustc/aliyun 等）仍保留 bullseye 的 main/security 包，速度远快于国外
-# archive.debian.org。默认走国内镜像，可用环境变量覆盖为 archive 源。
+# 关键背景：Debian 11 bullseye 已于 2026-08-31 EOL。实测发现：
+#   - 官方 archive.debian.org：bullseye 的 main + security 二进制都完整（国外，慢）。
+#   - 国内镜像（aliyun/ustc 等）：main 包仍在，但 bullseye-security 的二进制
+#     已被删除（索引在、文件 404）。
+#   - 阿里云的 bullseye main 特殊：它把 security/updates 的更新包（如
+#     libgtk-3-0 3.24.24-4+deb11u4、libwebkit2gtk 2.44.2-1~deb11u1）合并进了
+#     main 的 pool/main 路径，文件完整可下载。因此只用 aliyun 的 main 源即可
+#     装齐 GTK/WebKit 图形运行时，且国内速度快。
 #
-# 特别地，libwebkit2gtk-4.0-37 / gir1.2-webkit2-4.0 的 bullseye 版本标记为
-# [security]，实际文件在 bullseye-security 源里（不在 main）。必须同时配
-# security 源，否则 webkit 永远装不上。
+# 因此默认：单用 aliyun 的 bullseye main（含合并的更新包），不再单挂 security
+# 源（其二进制已 404，会导致 apt 报 Failed to fetch）。
 #
 # 统一用 [trusted=yes] 跳过 EOL 后已过期的 Release 签名校验（否则 apt 报
 # EXPKEYSIG 拒绝安装）。
-echo "[2.5/6] 配置 chroot apt 源（国内镜像，保留 bullseye security 源）..."
+echo "[2.5/6] 配置 chroot apt 源（aliyun main，已合并 bullseye 更新包）..."
 sudo tee "$CHROOT/etc/apt/sources.list" > /dev/null <<EOF
-deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-https://mirrors.ustc.edu.cn/debian} bullseye main
-deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-https://mirrors.ustc.edu.cn/debian} bullseye-updates main
-deb [trusted=yes] ${DEBIAN_ARCHIVE_SECURITY_MIRROR:-https://mirrors.ustc.edu.cn/debian-security} bullseye-security main
+deb [trusted=yes] ${DEBIAN_ARCHIVE_MIRROR:-https://mirrors.aliyun.com/debian} bullseye main
 EOF
 # pip 也走国内镜像
 sudo mkdir -p "$CHROOT/root/.pip"
