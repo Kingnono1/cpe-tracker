@@ -1114,6 +1114,42 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
   }
 
+  // 与后端 CSV_HEADER 保持一致，保证导出->导入可完整还原
+  var CSV_HEADER = ['timestamp', 'longitude', 'latitude', 'altitude', 'pci',
+    'freq', 'rsrp', 'sinr', 'rsrq', 'rssi', 'accuracy_m', 'valid', 'gap',
+    'session_id', 'device_sn', 'crs'];
+
+  function csvCell(v) {
+    if (v == null) return '';
+    return String(v);
+  }
+
+  function buildCsv(points) {
+    var rows = [CSV_HEADER.join(',')];
+    for (var i = 0; i < points.length; i++) {
+      var p = points[i];
+      rows.push([
+        csvCell(p.t || ''),
+        p.lon == null ? '' : Number(p.lon).toFixed(7),
+        p.lat == null ? '' : Number(p.lat).toFixed(7),
+        csvCell(p.alt),
+        csvCell(p.pci),
+        csvCell(p.freq || ''),
+        p.rsrp == null ? '' : Math.round(p.rsrp),
+        p.sinr == null ? '' : Math.round(p.sinr),
+        csvCell(p.rsrq),
+        csvCell(p.rssi),
+        csvCell(p.acc),
+        p.valid === false ? '0' : '1',
+        p.gap ? '1' : '0',
+        csvCell(p.sid || ''),
+        csvCell(p.sn || ''),
+        csvCell(p.crs || '')
+      ].join(','));
+    }
+    return rows.join('\n');
+  }
+
   /**
    * 导入 CSV 轨迹：桌面窗口走系统「打开」对话框（WebKitGTK 不支持
    * <input type="file"> 弹框，点击会无反应），浏览器模式回退到文件选择框。
@@ -1199,23 +1235,15 @@
     var sid = state.sessionId || 'current';
     var filename = 'track_' + sid + '.kml';
     var mime = 'application/vnd.google-earth.kml+xml';
-    // 没有任何数据时先提示，免得白弹一次保存对话框
-    if (!state.sessionId && !engine.points.length) {
+    // 导出的是「地图上当前显示的点」；画布被清空后即为空，避免导出残留历史数据
+    var pts = engine.points.slice();
+    if (!pts.length) {
       toast('没有可导出的轨迹点', 'err');
       return;
     }
     try {
       var target = await pickSaveTarget(filename, mime);
       if (target.canceled) return;
-
-      var pts;
-      if (state.sessionId) {
-        var d = await getJson(BASE + '/data/history?limit=100000&session_id=' + encodeURIComponent(state.sessionId));
-        pts = (d && d.points) || [];
-      } else {
-        pts = engine.points.slice();
-      }
-      if (!pts.length) { toast('没有可导出的轨迹点', 'err'); return; }
 
       var name = (state.sessionName || 'CPE 路测轨迹') + ' · ' + sid;
       var saved = await writeExport(target, filename, mime, buildKml(pts, name));
@@ -1514,16 +1542,18 @@
     });
 
     $('btnExport').addEventListener('click', async function () {
-      var url = BASE + '/data/export.csv';
-      if (state.sessionId) url += '?session_id=' + encodeURIComponent(state.sessionId);
+      // 导出「地图上当前显示的点」，画布被清空后即为空
+      var pts = engine.points.slice();
+      if (!pts.length) {
+        toast('没有可导出的轨迹点', 'err');
+        return;
+      }
       try {
         var target = await pickSaveTarget('track_export.csv', 'text/csv');
         if (target.canceled) return;
-        var res = await fetch(url);
-        if (!res.ok) throw new Error('导出失败');
-        var text = await res.text();
+        var text = buildCsv(pts);
         var saved = await writeExport(target, 'track_export.csv', 'text/csv', text);
-        toast(saved ? '已导出：' + saved : '已导出 CSV', 'ok');
+        toast(saved ? '已导出：' + saved : '已导出 CSV · ' + pts.length + ' 个点', 'ok');
       } catch (e) {
         toast((e && e.message) || '导出失败', 'err');
       }
