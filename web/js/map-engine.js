@@ -890,6 +890,7 @@
     if (this.showLine && pts.length > 1) {
       var segments = {};
       var allSegs = []; // 同一批线段，先画一层描边提升与底图的对比度
+      var minX = -pad, maxX = this.width + pad, minY = -pad, maxY = this.height + pad;
       for (i = 1; i < pts.length; i++) {
         var a = pts[i - 1], b = pts[i];
         if (this._isGap(a, b)) continue;
@@ -898,6 +899,9 @@
           : this.colorOf(b, this.colorMode);
         var x1 = a._wx * s + ox, y1 = a._wy * s + oy;
         var x2 = b._wx * s + ox, y2 = b._wy * s + oy;
+        // 视口裁剪：两端都在视口外则跳过这条线段（长轨迹只画可见部分）
+        if ((x1 < minX && x2 < minX) || (x1 > maxX && x2 > maxX) ||
+            (y1 < minY && y2 < minY) || (y1 > maxY && y2 > maxY)) continue;
         (segments[color] = segments[color] || []).push(x1, y1, x2, y2);
         allSegs.push(x1, y1, x2, y2);
       }

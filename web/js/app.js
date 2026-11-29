@@ -17,7 +17,7 @@
   'use strict';
 
   var BASE = '/api/v1';
-  var MAX_POINTS = 5000; // 内存中保留的最大轨迹点数，超出丢弃最旧
+  var MAX_POINTS = 50000; // 内存中保留的最大轨迹点数，超出丢弃最旧（足够覆盖长路测）
 
   /** 信号色阶：沿用网优惯例，best→worst = 绿→紫，与 theme.css 的 --sig-* 一致。 */
   var PALETTE = ['#00a854', '#7cb342', '#e8a800', '#f4511e', '#8e24aa'];
@@ -593,7 +593,7 @@
       updateEmpty();
       return;
     }
-    var url = BASE + '/data/history?limit=5000';
+    var url = BASE + '/data/history?limit=' + MAX_POINTS;
     if (state.sessionId) {
       url += '&session_id=' + encodeURIComponent(state.sessionId);
     }
