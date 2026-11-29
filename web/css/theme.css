@@ -565,6 +565,7 @@ select:focus, input:focus {
 
 .stat .v.good { color: var(--success); }
 .stat .v.bad { color: var(--danger); }
+.stat .v.anomaly { color: var(--text-2); }
 
 /* ---------------- 最新采样滚动栏 ---------------- */
 .ticker {

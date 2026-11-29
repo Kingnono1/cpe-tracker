@@ -239,17 +239,12 @@ def _parse_workbook(data: bytes) -> tuple[list[dict], list[dict], list[dict]]:
     return favs, tracks, sectors
 
 
-@router.get("/export.xlsx", summary="统一导出收藏/轨迹/扇区为 xlsx")
-async def export_xlsx(
-    repo: RepoDep,
-    collector: CollectorDep,
-) -> Response:
-    """把收藏、轨迹、扇区合并导出为一个 xlsx（三个 sheet）。"""
+async def _collect_backup_data(repo, collector) -> bytes:
+    """读取收藏/轨迹/扇区并组装成 xlsx 字节流，供导出接口复用。"""
     try:
         await collector.flush_pending()
         favs = await repo.list_favorites()
-        # 轨迹：导出当前会话的全部点（与前端画布一致的最稳妥来源是 DB 会话），
-        # 这里导出全部已落库轨迹点（时间升序）。
+        # 轨迹：导出全部已落库轨迹点（时间升序）。
         tracks = await repo.recent(limit=1_000_000)
         sectors = await repo.list_sectors()
     except Exception as exc:  # noqa: BLE001 - 导出失败应给出可诊断信息
@@ -257,16 +252,50 @@ async def export_xlsx(
         raise HTTPException(status_code=500, detail=f"读取数据失败：{exc}") from exc
 
     try:
-        data = _build_workbook(favs, tracks, sectors)
+        return _build_workbook(favs, tracks, sectors)
     except Exception as exc:  # noqa: BLE001
         logger.exception("统一导出失败：组装 xlsx 时异常")
         raise HTTPException(status_code=500, detail=f"生成 Excel 失败：{exc}") from exc
 
+
+@router.get("/export.xlsx", summary="统一导出收藏/轨迹/扇区为 xlsx")
+async def export_xlsx(
+    repo: RepoDep,
+    collector: CollectorDep,
+) -> Response:
+    """把收藏、轨迹、扇区合并导出为一个 xlsx（三个 sheet）。"""
+    data = await _collect_backup_data(repo, collector)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="cpe_backup.xlsx"'},
     )
+
+
+@router.post("/export-path", summary="按本地路径直接导出统一 xlsx（桌面窗口模式）")
+async def export_xlsx_by_path(
+    req: ImportPathRequest,
+    repo: RepoDep,
+    collector: CollectorDep,
+) -> dict:
+    """把统一 xlsx 直接写到前端选定的本地路径。
+
+    桌面窗口（WebKitGTK）上 JS 处理二进制 blob/base64 不可靠（栈溢出、
+    大字符串桥接截断等），这里改为后端直接落盘，前端只负责弹「另存为」
+    拿路径。与收藏的 import-path 对称。
+    """
+    path = (req.path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="缺少保存路径")
+
+    data = await _collect_backup_data(repo, collector)
+    try:
+        Path(path).write_bytes(data)
+    except OSError as exc:
+        logger.exception("统一导出：写入文件失败")
+        raise HTTPException(status_code=500, detail=f"写入文件失败：{exc}") from exc
+
+    return {"ok": True, "path": path}
 
 
 @router.post("/import", summary="导入统一 xlsx 备份")

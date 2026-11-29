@@ -102,6 +102,7 @@ class MapConfigResponse(BaseModel):
     """前端地图初始化所需的全部配置。"""
 
     runtime_mode: str = Field(description="dev / source / portable / packaged")
+    version: str = Field(default="", description="程序版本号，用于顶部标题/角标显示")
     data_dir: str = Field(description="当前实际数据目录")
     default_mode: MapMode
     online_available: bool = Field(description="外网瓦片当前是否可达")

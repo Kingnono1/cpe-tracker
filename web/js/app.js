@@ -24,6 +24,7 @@
   var PASS_COLOR = '#00a854';
   var FAIL_COLOR = '#f4511e';
   var UNKNOWN_COLOR = '#94a3b8';
+  var ANOMALY_COLOR = '#6b7280'; // 异常值（如 RSRP>0、SINR>100），灰色，区别于「无数据」的浅灰蓝
 
   /** 配置缺失时的兜底，保证极端情况下前端仍可独立运行。 */
   var FALLBACK_CFG = {
@@ -301,11 +302,21 @@
     return th.length; // 全部低于最差门限 -> 最差档
   }
 
+  /** 判断信号值是否超出物理合理范围（异常值）。RSRP 不会 > 0，SINR 不会 > 100。 */
+  function isAnomaly(val, mode) {
+    if (val == null) return false;
+    if (mode === 'rsrp') return val > 0;
+    if (mode === 'sinr') return val > 100;
+    return false;
+  }
+
   function colorOf(p, mode) {
     if (p.valid === false) return UNKNOWN_COLOR;
     if (mode === 'pci') return p.pci == null ? UNKNOWN_COLOR : PASS_COLOR;
     if (mode === 'status') {
       if (p.rsrp == null && p.sinr == null) return UNKNOWN_COLOR;
+      // 异常值优先判灰
+      if (isAnomaly(p.rsrp, 'rsrp') || isAnomaly(p.sinr, 'sinr')) return ANOMALY_COLOR;
       if ((p.rsrp != null && p.rsrp < state.passRsrpMin) ||
           (p.sinr != null && p.sinr < state.passSinrMin)) {
         return FAIL_COLOR;
@@ -313,6 +324,8 @@
       return PASS_COLOR;
     }
     var val = (mode === 'rsrp') ? p.rsrp : p.sinr;
+    if (val == null) return UNKNOWN_COLOR;
+    if (isAnomaly(val, mode)) return ANOMALY_COLOR;
     var idx = bucketIndex(val, state.thresholds[mode]);
     if (idx < 0) return UNKNOWN_COLOR; // 无信号值 -> 灰色
     return PALETTE[idx];
@@ -326,6 +339,7 @@
     }
     if (mode === 'status') {
       var ca = colorOf(a, mode), cb = colorOf(b, mode);
+      if (ca === ANOMALY_COLOR || cb === ANOMALY_COLOR) return ANOMALY_COLOR;
       if (ca === FAIL_COLOR || cb === FAIL_COLOR) return FAIL_COLOR;
       if (ca === UNKNOWN_COLOR && cb === UNKNOWN_COLOR) return UNKNOWN_COLOR;
       if (ca === UNKNOWN_COLOR) return cb;
@@ -334,6 +348,7 @@
     }
     var va = (mode === 'rsrp') ? a.rsrp : a.sinr;
     var vb = (mode === 'rsrp') ? b.rsrp : b.sinr;
+    if (isAnomaly(va, mode) || isAnomaly(vb, mode)) return ANOMALY_COLOR;
     var ia = bucketIndex(va, state.thresholds[mode]);
     var ib = bucketIndex(vb, state.thresholds[mode]);
     if (ia < 0 && ib < 0) return UNKNOWN_COLOR;
@@ -356,6 +371,7 @@
       var rows = [
         [PASS_COLOR, '通过', '≥ ' + state.passRsrpMin + ' dBm · ≥ ' + state.passSinrMin + ' dB', ''],
         [FAIL_COLOR, '不通过', '< ' + state.passRsrpMin + ' dBm 或 < ' + state.passSinrMin + ' dB', ' dash'],
+        [ANOMALY_COLOR, '异常值', 'RSRP > 0 或 SINR > 100', ''],
         [UNKNOWN_COLOR, '无数据', '', '']
       ];
       var html = '';
@@ -384,6 +400,9 @@
       html += '<div class="legend-row"><span class="swatch" style="background:' +
         PALETTE[i] + '"></span><span>' + labels[i] + '</span></div>';
     }
+    html += '<div class="legend-row"><span class="swatch" style="background:' +
+      ANOMALY_COLOR + '"></span><span>异常值（' +
+      (mode === 'rsrp' ? '> 0' : '> 100') + unit + '）</span></div>';
     html += '</div>';
     $('legendBody').innerHTML = html;
     $('legendTitle').textContent = '图例 · ' + (mode === 'rsrp' ? 'RSRP' : 'SINR');
@@ -408,7 +427,10 @@
     // 整体质量：符号 + 文字 + 颜色三重编码，不单纯依赖红绿
     var q = $('stQuality');
     if (q) {
-      if (p.rsrp == null && p.sinr == null) {
+      if (isAnomaly(p.rsrp, 'rsrp') || isAnomaly(p.sinr, 'sinr')) {
+        q.textContent = '! 异常';
+        q.className = 'v anomaly';
+      } else if (p.rsrp == null && p.sinr == null) {
         q.textContent = '—';
         q.className = 'v';
       } else if ((p.rsrp != null && p.rsrp < state.passRsrpMin) ||
@@ -1026,7 +1048,7 @@
     if (mode === 'pci') return 'PCI 接入状态：绿色为已接入小区，灰色为未接入或无 PCI。';
     if (mode === 'status') {
       return '通过：RSRP ≥ ' + state.passRsrpMin + ' dBm 且 SINR ≥ ' + state.passSinrMin
-        + ' dB；不通过：其余；灰色为无数据。';
+        + ' dB；不通过：其余；灰色为异常值（RSRP>0 或 SINR>100）或无数据。';
     }
     return (mode === 'rsrp' ? 'RSRP' : 'SINR') + ' 分档着色，阈值 '
       + state.thresholds[mode].join(' / ') + (mode === 'rsrp' ? ' dBm' : ' dB') + '。';
@@ -2088,30 +2110,30 @@
   async function exportBackup() {
     var btn = $('btnBackupExport');
     btn.disabled = true;
+    var api = window.pywebview && window.pywebview.api;
     try {
-      var resp = await fetch(BASE + '/backup/export.xlsx');
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      var blob = await resp.blob();
       var stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       var filename = 'cpe_backup_' + stamp + '.xlsx';
-      var mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-      var api = window.pywebview && window.pywebview.api;
+      // 桌面窗口（WebKitGTK）：JS 处理二进制 blob/base64 不可靠，改为后端
+      // 直接按路径落盘（/backup/export-path），前端只负责弹「另存为」拿路径。
       if (api && api.choose_save_path) {
         var r = await api.choose_save_path(filename);
         if (!r || r.canceled) return;
         if (!r.ok) throw new Error(r.error || '无法打开保存对话框');
-        var arr = new Uint8Array(await blob.arrayBuffer());
-        var b64 = '';
-        for (var i = 0; i < arr.length; i += 0x8000) {
-          b64 += String.fromCharCode.apply(null, arr.subarray(i, i + 0x8000));
-        }
-        var w = await api.write_binary(r.path, btoa(b64));
-        if (!w || !w.ok) throw new Error((w && w.error) || '写入文件失败');
-        toast('已导出：' + r.path, 'ok');
+        var d = await postJson(BASE + '/backup/export-path', { path: r.path });
+        toast('已导出：' + (d && d.path ? d.path : r.path), 'ok');
         return;
       }
 
+      // 浏览器环境：直接下载
+      var resp = await fetch(BASE + '/backup/export.xlsx');
+      if (!resp.ok) {
+        var ed = null;
+        try { ed = await resp.json(); } catch (e) { /* 忽略 */ }
+        throw new Error((ed && ed.detail) ? String(ed.detail) : ('HTTP ' + resp.status));
+      }
+      var blob = await resp.blob();
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url; a.download = filename;
@@ -2376,6 +2398,12 @@
     state.cfg = cfg;
     state.sources = cfg.sources;
     setModeBadge(cfg.runtime_mode, cfg.data_dir);
+    // 版本号动态来自后端 VERSION 文件，避免硬编码在 HTML 里漏更新
+    if (cfg.version) {
+      var ver = document.getElementById('appVer');
+      if (ver) ver.textContent = 'v' + cfg.version;
+      document.title = 'CPE 实时路测轨迹追踪系统 v' + cfg.version;
+    }
     state.thresholds = {
       rsrp: cfg.rsrp_thresholds,
       sinr: cfg.sinr_thresholds
