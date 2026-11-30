@@ -92,6 +92,9 @@ cat > "$DEBROOT/usr/bin/cpe-tracker" <<'EOF'
 #!/bin/bash
 # CPE Tracker 启动包装：任何启动失败都要在日志里留下证据。
 APP="/opt/cpe-tracker/cpe-tracker"
+# 强制切到程序目录：桌面图标启动时工作目录可能是 $HOME 或桌面，
+# 任何相对路径（如日志库自定义目录）都不应被解析到桌面。
+cd /opt/cpe-tracker || true
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cpe-tracker"
 if ! mkdir -p "$STATE_DIR" 2>/dev/null; then
     STATE_DIR="${TMPDIR:-/tmp}"
@@ -169,6 +172,7 @@ TryExec=/usr/bin/cpe-tracker
 Icon=cpe-tracker
 Terminal=false
 StartupNotify=true
+Path=/opt/cpe-tracker
 Categories=Utility;Network;
 Keywords=CPE;RSRP;SINR;路测;轨迹;
 EOF
