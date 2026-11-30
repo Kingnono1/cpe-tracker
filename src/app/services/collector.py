@@ -258,7 +258,12 @@ class CollectorService:
         self._healthy = False
         if kind is not SourceType.AUTO:
             self._effective = kind
-        # 切数据源保留当前路测会话：已采集的点仍属于本次路测，导出不归零。
+        # 切换数据源 = 换设备，结束当前路测会话（已采集的点仍在数据库里，导出不丢）。
+        # 否则 session_active 保持 true，前端「开始路测」按钮一直被禁用，用户切源后
+        # 无法重新开始路测，表现为「切换后运行不了」。
+        self._paused = True
+        self._session_active = False
+        self._csv = None
         # 只重置跳点基线，避免新设备的第一个点和旧设备末点做速度校验被误标。
         self._last_valid = None
         self._interval_changed.set()  # 打断当前休眠，立即重连

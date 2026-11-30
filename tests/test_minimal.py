@@ -810,3 +810,69 @@ def test_backup_csv_export_import_roundtrip(tmp_path):
     assert len(asyncio.run(repo2.list_favorites())) >= 1
     assert len(asyncio.run(repo2.list_sectors())) >= 1
 
+
+def test_switch_source_ends_session_so_frontend_can_restart():
+    """切换数据源应结束当前路测会话，前端「开始路测」按钮才能恢复可用。
+
+    回归背景：切换双CPE↔单CPE后，后端若保留 session_active=true，
+    前端 btnStartSession 会一直禁用，用户「运行不了」。切换数据源
+    本质是换设备，应结束旧会话（数据仍保留在库，导出不丢）。
+    """
+    from app.config import SourceType, settings
+    from app.services.collector import CollectorService
+
+    captured = {}
+
+    class _BC:
+        async def send_status(self, payload):
+            captured["status"] = payload
+            return None
+
+    class _Repo:
+        pass
+
+    col = CollectorService(settings, _BC(), _Repo())  # type: ignore[arg-type]
+    col._flush_pending = _AsyncNoop()  # type: ignore[assignment]
+
+    # 模拟运行中的路测：会话 active，采集进行中
+    col._rotate_session("路测中")
+    col._paused = False
+    assert col._session_active is True
+
+    # 切换数据源（双CPE -> 单CPE）
+    asyncio.run(col.switch_source(SourceType.CPE))
+
+    # 会话应结束，前端可重新「开始路测」
+    assert col._session_active is False
+    assert col._paused is True
+    assert col._source_type is SourceType.CPE
+
+    # 推给前端的 status 里 session_active 应为 False
+    st = captured.get("status")
+    assert st is not None
+    assert st["session_active"] is False
+
+    # 数据不丢：session_id 仍在（已采集点仍归属旧会话，可导出）
+    assert col._session_id
+
+
+def test_switch_source_keeps_session_id_for_export():
+    """切换数据源虽结束会话，但 session_id 保留，已采集点仍可导出。"""
+    from app.config import SourceType, settings
+    from app.services.collector import CollectorService
+
+    class _BC:
+        async def send_status(self, payload):
+            return None
+
+    class _Repo:
+        pass
+
+    col = CollectorService(settings, _BC(), _Repo())  # type: ignore[arg-type]
+    col._flush_pending = _AsyncNoop()  # type: ignore[assignment]
+
+    col._rotate_session("路测中")
+    sid_before = col._session_id
+    asyncio.run(col.switch_source(SourceType.DUAL_CPE))
+    assert col._session_id == sid_before  # 不丢 session_id，导出不归零
+
