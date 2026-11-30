@@ -2046,8 +2046,19 @@
 
       item.title = '点击查看详情；双击定位到该点；坐标 ' + Number(f.lon).toFixed(6) + ', ' +
         Number(f.lat).toFixed(6);
-      item.addEventListener('click', function () { viewFavorite(f); });
+      // 单击/双击区分：click 会先于 dblclick 触发，若单击立即打开详情模态框
+      // 会遮挡后续的 dblclick，导致双击定位失效。这里用短延时判断：若在延时
+      // 窗口内发生了第二次点击（即双击），则取消「打开详情」，改走双击定位。
+      var clickTimer = null;
+      item.addEventListener('click', function () {
+        if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; return; }
+        clickTimer = setTimeout(function () {
+          clickTimer = null;
+          viewFavorite(f);
+        }, 250);
+      });
       item.addEventListener('dblclick', function () {
+        if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
         // 双击收藏点 -> 地图自动跳转定位到该点
         if (f.lon == null || f.lat == null) return;
         engine.setCenter(Number(f.lon), Number(f.lat));
@@ -2239,23 +2250,51 @@
   }
 
   function applyBackupImport(d) {
-    // 轨迹：渲染到画布
+    // 轨迹：渲染到画布；文件无轨迹时清空画布，保证「文件内容 == 页面内容」
     if (d.tracks && d.tracks.length) {
       engine.setPoints(d.tracks);
       engine.fitPoints();
       state.lastPt = d.tracks[d.tracks.length - 1];
       state.totalDist = 0;
       updateEmpty();
+    } else {
+      engine.clear();
+      state.lastPt = null;
+      state.totalDist = 0;
+      clearTicker();
+      updateEmpty();
     }
-    // 扇区：恢复最近一个
+
+    // 扇区：无论有无都同步，保证画布扇区与输入框都反映文件内容
+    var hint = $('sectorHint');
     if (d.sectors && d.sectors.length) {
       var s = d.sectors[0];
       engine.setSector({
         lon: s.lon, lat: s.lat,
         azimuth: s.azimuth, angle: s.angle, radiusM: s.radius_m
       });
+      // 回填扇区参数到输入框，与「启动恢复」保持一致
+      $('sectorLon').value = Number(s.lon).toFixed(6);
+      $('sectorLat').value = Number(s.lat).toFixed(6);
+      $('sectorAzimuth').value = String(s.azimuth);
+      $('sectorAngle').value = String(s.angle);
+      $('sectorRadius').value = String(s.radius_m);
+      hint.className = 'hint ok';
+      hint.textContent = '已恢复扇区：朝向 ' + fmtAngle(s.azimuth) + '° · 夹角 ' +
+        fmtAngle(s.angle) + '° · 半径 ' + fmtDist(s.radius_m);
+    } else {
+      // 文件无扇区：清空画布扇区与输入框，避免残留旧扇区
+      engine.clearSectors();
+      $('sectorLon').value = '';
+      $('sectorLat').value = '';
+      $('sectorAzimuth').value = '';
+      $('sectorAngle').value = '';
+      $('sectorRadius').value = '';
+      hint.className = 'hint';
+      hint.textContent = '经纬度为距离参考点；悬停轨迹点可查看直线距离';
     }
-    // 收藏：重新拉取
+
+    // 收藏：重新拉取（后端已整体替换，这里读回完整列表）
     loadFavorites();
     toast('导入完成：收藏 ' + d.favorites + ' 条 · 轨迹 ' + d.track_count +
       ' 点 · 扇区 ' + d.sector_count + ' 个', 'ok');

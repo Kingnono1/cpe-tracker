@@ -475,6 +475,40 @@ class SQLiteRepository:
         """删除一个轨迹点收藏。"""
         return await asyncio.to_thread(self._delete_favorite_sync, favorite_id)
 
+    def _replace_favorites_sync(self, items: list[dict[str, Any]]) -> int:
+        """同步清空并批量写入收藏（统一导入时按文件整体还原）。"""
+        created_at = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            conn = self._conn()
+            conn.execute("DELETE FROM favorites")
+            conn.executemany(
+                """
+                INSERT INTO favorites
+                    (created_at, t, lon, lat, rsrp, sinr, pci, dist_m, note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        created_at,
+                        (it.get("t") or None),
+                        it["lon"],
+                        it["lat"],
+                        it.get("rsrp"),
+                        it.get("sinr"),
+                        it.get("pci"),
+                        it.get("dist_m"),
+                        (it.get("note") or ""),
+                    )
+                    for it in items
+                ],
+            )
+            conn.commit()
+        return len(items)
+
+    async def replace_favorites(self, items: list[dict[str, Any]]) -> int:
+        """清空并批量写入收藏（统一导入时按文件整体替换，避免翻倍）。"""
+        return await asyncio.to_thread(self._replace_favorites_sync, items)
+
     # ------------------------------------------------------------------
     # 辐射扇区
     # ------------------------------------------------------------------

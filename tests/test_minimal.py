@@ -607,6 +607,95 @@ def test_backup_export_import_endpoints(tmp_path):
     assert len(asyncio.run(repo2.list_sectors())) >= 1
 
 
+def test_replace_favorites_overwrites_instead_of_appending(tmp_path):
+    """统一导入收藏应整体替换而非追加：重复导入不翻倍，空文件清空残留。"""
+    repo = SQLiteRepository(tmp_path / "rf.db")
+
+    # 库里已有 2 条旧收藏
+    asyncio.run(
+        repo.add_favorite({"t": None, "lon": 1.0, "lat": 1.0, "note": "old1"})
+    )
+    asyncio.run(
+        repo.add_favorite({"t": None, "lon": 2.0, "lat": 2.0, "note": "old2"})
+    )
+    assert len(asyncio.run(repo.list_favorites())) == 2
+
+    # 导入含 2 条新收藏的文件 -> 替换后仍应是 2 条（而非 4 条）
+    n = asyncio.run(
+        repo.replace_favorites(
+            [
+                {"t": None, "lon": 118.8, "lat": 31.8, "note": "new1"},
+                {"t": None, "lon": 118.9, "lat": 31.9, "note": "new2"},
+            ]
+        )
+    )
+    assert n == 2
+    items = asyncio.run(repo.list_favorites())
+    assert len(items) == 2
+    notes = {it["note"] for it in items}
+    assert notes == {"new1", "new2"}
+
+    # 导入空列表 -> 清空残留收藏
+    asyncio.run(repo.replace_favorites([]))
+    assert asyncio.run(repo.list_favorites()) == []
+
+
+def test_replace_sectors_empty_clears(tmp_path):
+    """统一导入空扇区应清空残留扇区（而非保留旧数据）。"""
+    repo = SQLiteRepository(tmp_path / "rs.db")
+    asyncio.run(
+        repo.save_sector(
+            {"name": "old", "lon": 1, "lat": 2, "azimuth": 0, "angle": 60, "radius_m": 100}
+        )
+    )
+    assert len(asyncio.run(repo.list_sectors())) == 1
+
+    asyncio.run(repo.replace_sectors([]))
+    assert asyncio.run(repo.list_sectors()) == []
+
+
+def test_backup_import_replaces_favorites_not_duplicates(tmp_path):
+    """统一备份导入接口：已有收藏时导入不翻倍，且空收藏文件能清空。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.v1.backup import router as backup_router
+
+    repo = SQLiteRepository(tmp_path / "bi.db")
+    asyncio.run(
+        repo.add_favorite({"t": None, "lon": 1.0, "lat": 1.0, "note": "existing"})
+    )
+    asyncio.run(
+        repo.add_favorite({"t": None, "lon": 2.0, "lat": 2.0, "note": "existing2"})
+    )
+
+    app = FastAPI()
+    app.include_router(backup_router, prefix="/api/v1")
+    app.state.repo = repo
+    client = TestClient(app)
+
+    # 造一个含 2 条收藏、1 个扇区、无轨迹的 xlsx 备份
+    from app.api.v1.backup import _build_workbook
+    favs = [
+        {"t": None, "lon": 118.8, "lat": 31.8, "note": "a"},
+        {"t": None, "lon": 118.9, "lat": 31.9, "note": "b"},
+    ]
+    sectors = [{"name": "", "lon": 118.8, "lat": 31.8, "azimuth": 90, "angle": 65, "radius_m": 500}]
+    xlsx = _build_workbook(favs, [], sectors)
+    xlsx_path = tmp_path / "bi.xlsx"
+    xlsx_path.write_bytes(xlsx)
+
+    r = client.post("/api/v1/backup/import-path", json={"path": str(xlsx_path)})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["favorites"] == 2
+    assert body["sector_count"] == 1
+
+    items = asyncio.run(repo.list_favorites())
+    assert len(items) == 2  # 不翻倍：仍是 2 条
+    notes = {it["note"] for it in items}
+    assert notes == {"a", "b"}
+
+
 def test_backup_csv_export_import_roundtrip(tmp_path):
     """统一备份 CSV 导出 -> 导入自动识别还原（kind 列区分三类数据）。"""
     from fastapi import FastAPI

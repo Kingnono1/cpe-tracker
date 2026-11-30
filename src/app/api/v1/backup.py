@@ -453,11 +453,14 @@ async def _restore_into_repo(
     favs: list[dict],
     sectors: list[dict],
 ) -> None:
-    """把解析出的收藏落库、扇区整体替换。"""
-    for f in favs:
-        await repo.add_favorite(f)
-    if sectors:
-        await repo.replace_sectors(sectors)
+    """把解析出的收藏整体替换、扇区整体替换。
+
+    收藏与扇区都按「文件内容 == 导入后结果」的整体替换语义处理：导入前
+    库里已有的收藏/扇区应被文件内容覆盖，而不是在旧数据上追加，否则
+    重复导入会翻倍、导入空文件也无法清空残留数据。
+    """
+    await repo.replace_favorites(favs)
+    await repo.replace_sectors(sectors)
 
 
 @router.post("/export", summary="统一导出收藏/轨迹/扇区（前端传当前页面数据，xlsx/csv）")
