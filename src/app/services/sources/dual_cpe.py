@@ -53,6 +53,9 @@ class DualCPESource(DataSource):
         self._secondary_gps_fix_count = 0
         self._secondary_last_lat: float | None = None
         self._secondary_last_lon: float | None = None
+        # 融合后仍无坐标的连续次数：双 CPE 下主 CPE 本就不提供 GPS，
+        # 「GPS 未定位」应指「主+从都没拿到坐标」，而非主 CPE 单方未定位。
+        self._no_fix_streak = 0
 
     @property
     def device_sn(self) -> str:
@@ -61,8 +64,13 @@ class DualCPESource(DataSource):
 
     @property
     def gps_no_fix_streak(self) -> int:
-        """主 CPE 的 GPS 未定位次数（对外提示沿用主 CPE 语义）。"""
-        return self._primary.gps_no_fix_streak
+        """融合后仍无坐标的连续次数（对外「等待 GPS 定位」提示据此判断）。
+
+        双 CPE 下主 CPE 天然无 GPS（由从 CPE 提供），若沿用主 CPE 的
+        gps_no_fix_streak 会永远 >0，导致前端误报「等待定位」。这里改为
+        反映「本轮融合结果是否有坐标」：有坐标清零，无坐标累加。
+        """
+        return self._no_fix_streak
 
     @property
     def secondary_status(self) -> dict[str, object]:
@@ -123,10 +131,12 @@ class DualCPESource(DataSource):
 
         # 主 CPE 已有坐标，直接用（等价单 CPE），不需要从 CPE
         if point is not None and point.longitude is not None and point.latitude is not None:
+            self._no_fix_streak = 0
             return point
 
         # 主 CPE 无坐标：尝试从 CPE 补 GPS
         if not self._secondary_ready:
+            self._no_fix_streak += 1
             return point  # 从 CPE 未就绪，保持无坐标（仅信号）
 
         try:
@@ -134,6 +144,7 @@ class DualCPESource(DataSource):
         except SourceError as e:
             self._secondary_error = str(e)
             logger.warning(f"从 CPE 读取失败，本轮不补坐标：{e}")
+            self._no_fix_streak += 1
             return point
 
         if sp is not None and sp.longitude is not None and sp.latitude is not None:
@@ -152,6 +163,9 @@ class DualCPESource(DataSource):
             point = point.model_copy(
                 update={"longitude": lon, "latitude": lat, "altitude": alt, "crs": CRS.WGS84}
             )
+            self._no_fix_streak = 0
+        else:
+            self._no_fix_streak += 1
         return point
 
     async def close(self) -> None:

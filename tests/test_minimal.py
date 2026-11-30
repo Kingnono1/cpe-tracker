@@ -696,6 +696,67 @@ def test_backup_import_replaces_favorites_not_duplicates(tmp_path):
     assert notes == {"a", "b"}
 
 
+def test_dual_cpe_gps_no_fix_streak_reflects_fused_coord(tmp_path):
+    """双 CPE 的 gps_no_fix_streak 应反映「融合后是否无坐标」，而非主 CPE 单方。
+
+    主 CPE 天然无 GPS（由从 CPE 提供），若沿用主 CPE 的 streak 会永远 >0，
+    前端就会误报「等待 GPS 定位」。正确语义：融合后有坐标 -> streak=0；
+    主+从都拿不到坐标 -> streak 累加。
+    """
+    from app.services.sources.dual_cpe import DualCPESource
+    from app.config import settings
+
+    dual = DualCPESource(settings)
+
+    class _Fake:
+        def __init__(self, point, sn="s1"):
+            self._p = point
+            self.device_sn_value = sn
+            self.host_value = "192.168.8.2"
+
+        @property
+        def device_sn(self):
+            return self.device_sn_value
+
+        @property
+        def host(self):
+            return self.host_value
+
+        async def read(self):
+            return self._p
+
+        async def open(self):
+            return None
+
+        async def close(self):
+            return None
+
+        async def probe(self):
+            return True
+
+    def mk(rsrp, lon, lat):
+        return TrackPoint(
+            timestamp=datetime(2026, 11, 22, 15, 0, 0),
+            longitude=lon, latitude=lat, rsrp=rsrp, sinr=10,
+        )
+
+    # 场景 A：主 CPE 无 GPS、从 CPE 提供坐标 -> 融合后有坐标，streak 应为 0
+    dual._primary = _Fake(mk(-85, None, None), sn="MAIN")
+    dual._secondary = _Fake(mk(-90, 119.9, 32.9), sn="SEC")
+    dual._secondary_ready = True
+    dual._last_gps = None
+    dual._no_fix_streak = 0
+    p = asyncio.run(dual.read())
+    assert p.longitude == 119.9 and p.latitude == 32.9
+    assert dual.gps_no_fix_streak == 0  # 有坐标，不误报
+
+    # 场景 B：从 CPE 未就绪、主 CPE 也无 GPS -> 无坐标，streak 累加
+    dual._secondary_ready = False
+    dual._last_gps = None
+    asyncio.run(dual.read())
+    assert dual.gps_no_fix_streak == 1  # 确实拿不到坐标才提示
+
+
 def test_backup_csv_export_import_roundtrip(tmp_path):
     """统一备份 CSV 导出 -> 导入自动识别还原（kind 列区分三类数据）。"""
     from fastapi import FastAPI

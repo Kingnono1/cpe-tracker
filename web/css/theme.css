@@ -988,7 +988,7 @@ body.ticker-collapsed .tk-toggle { transform: rotate(-90deg); }
 }
 
 .empty .ic { opacity: .35; margin-bottom: 8px; }
-.empty .txt { font-size: 12.5px; }
+.empty .txt { font-size: 12.5px; max-width: 320px; line-height: 1.6; white-space: normal; }
 
 /* 隐藏的文件输入 */
 #csvFile { display: none; }

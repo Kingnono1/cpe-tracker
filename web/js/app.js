@@ -453,7 +453,22 @@
 
   function updateEmpty() {
     var el = $('emptyHint');
-    var empty = !engine.points.length;
+    var pts = engine.points || [];
+    // 区分「完全没数据」与「有数据但全无坐标」两种空态：后者在双 CPE / 无 GPS
+    // 场景下很常见——状态栏点数在涨，但地图上一个点都画不出来，若只显示
+    // 「等待采集数据」会让用户误以为程序坏了。
+    var hasCoordPoint = false;
+    for (var i = 0; i < pts.length; i++) {
+      if (pts[i].lon != null && pts[i].lat != null) { hasCoordPoint = true; break; }
+    }
+    if (pts.length && !hasCoordPoint) {
+      el.style.display = 'flex';
+      el.querySelector('.txt').textContent =
+        '已采集 ' + pts.length + ' 个信号点，但 GPS 尚未定位，地图无法绘制轨迹；' +
+        '请确认天线已接好并处于露天环境（双 CPE 还需确认从 CPE 已连接并提供坐标）';
+      return;
+    }
+    var empty = !pts.length;
     el.style.display = empty ? 'flex' : 'none';
     if (empty) {
       el.querySelector('.txt').textContent = state.sessionActive
@@ -705,8 +720,11 @@
 
     var ok = st.source_healthy;
     var idle = !st.session_active;
-    // 已连上设备、但 GPS 还没定位（拿不到坐标）→ 单看「已连接」会误判成在采数据
-    var noFix = ok && st.source === 'cpe' && st.gps_no_fix_streak > 0;
+    // 已连上设备、但 GPS 还没定位（拿不到坐标）→ 单看「已连接」会误判成在采数据。
+    // 双 CPE 下 gps_no_fix_streak 反映的是主 CPE 的定位状态，同样要纳入判断，
+    // 否则双 CPE 主 CPE 无 GPS 时这里永远判 false，前端不给出任何「等待定位」提示。
+    var noFix = ok && (st.source === 'cpe' || st.source === 'dual_cpe') &&
+      st.gps_no_fix_streak > 0;
     if (idle) {
       setBadge($('badgeSource'), '', '数据源 · ' + srcLabel(st.source) + ' · 待机');
     } else {
