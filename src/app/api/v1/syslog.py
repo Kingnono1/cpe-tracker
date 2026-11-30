@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import socket
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.dependencies import (
@@ -80,6 +84,76 @@ class StorageRequest(BaseModel):
     """自定义日志库目录。"""
 
     path: str = Field(description="新目录，必须可写")
+
+
+class ExportPathRequest(BaseModel):
+    """按本地路径导出日志批次（桌面窗口模式）。"""
+
+    path: str = Field(description="导出文件的本地绝对路径")
+    format: str = Field(default="txt", description="txt 或 xlsx")
+
+
+# openpyxl 用于日志 xlsx 导出；缺包时降级为友好报错。
+try:
+    from openpyxl import Workbook
+except ImportError:  # noqa: BLE001
+    Workbook = None  # type: ignore[assignment]
+
+_EXPORT_HEADER = ["时间", "主机", "级别", "进程", "方向", "AT命令", "消息", "来源"]
+
+
+def _export_txt(events: list[dict]) -> str:
+    """把日志批次序列化成可读的 txt 文本。
+
+    每行：时间 主机 [级别] [进程] 消息。与 syslog 原始形态接近，
+    可直接用文本工具打开，也便于再次导入（若按日志格式解析）。
+    """
+    lines: list[str] = []
+    for e in events:
+        ts = e.get("ts") or ""
+        host = e.get("host") or ""
+        level = (e.get("level") or "").upper()
+        proc = e.get("proc") or ""
+        direction = e.get("direction") or ""
+        at_cmd = e.get("at_cmd") or ""
+        message = (e.get("message") or "").replace("\n", " ").strip()
+
+        segs = [ts, host]
+        if level:
+            segs.append(f"[{level}]")
+        if proc:
+            segs.append(f"{proc}:")
+        if direction == "W" and at_cmd:
+            segs.append(f"AT> {at_cmd}")
+        elif direction == "R" and at_cmd:
+            segs.append(f"AT< {at_cmd}")
+        segs.append(message)
+        lines.append(" ".join(x for x in segs if x))
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _export_xlsx(events: list[dict]) -> bytes:
+    """把日志批次序列化成单 sheet 的 xlsx 字节流。"""
+    if Workbook is None:
+        raise RuntimeError("缺少 openpyxl 依赖，无法生成 Excel 文件")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "日志"
+    ws.append(_EXPORT_HEADER)
+    for e in events:
+        ws.append([
+            e.get("ts") or "",
+            e.get("host") or "",
+            e.get("level") or "",
+            e.get("proc") or "",
+            e.get("direction") or "",
+            e.get("at_cmd") or "",
+            e.get("message") or "",
+            e.get("source") or "",
+        ])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 @router.get("/status", summary="日志工作区状态")
@@ -401,12 +475,38 @@ async def batch(batch_id: int, store: SyslogStoreDep) -> dict:
 
 
 @router.delete("/batches/{batch_id}", summary="删除批次")
-async def delete_batch(batch_id: int, store: SyslogStoreDep) -> dict:
-    """删除批次及其日志、指标、AT、收藏。"""
+async def delete_batch(
+    batch_id: int,
+    store: SyslogStoreDep,
+    receiver: SyslogReceiverDep,
+    backfill: SyslogBackfillDep,
+) -> dict:
+    """删除批次及其日志、指标、AT、收藏。
+
+    删除前先停止绑定在该批次上的实时监听 / HTTP 补漏，避免 receiver
+    继续往一个已不存在的批次写孤儿日志（那样会导致前端再也看不到日志）。
+    """
     if await asyncio.to_thread(store.get_batch, batch_id) is None:
         raise HTTPException(status_code=404, detail="批次不存在")
+
+    stopped_live = False
+    if receiver.status().get("running") and receiver.status().get("batch_id") == batch_id:
+        await asyncio.to_thread(receiver.stop)
+        stopped_live = True
+    stopped_backfill = False
+    if (
+        backfill.status().get("running")
+        and backfill.status().get("batch_id") == batch_id
+    ):
+        await asyncio.to_thread(backfill.stop)
+        stopped_backfill = True
+
     await asyncio.to_thread(store.delete_batch, batch_id)
-    return {"ok": True}
+    return {
+        "ok": True,
+        "stopped_live": stopped_live,
+        "stopped_backfill": stopped_backfill,
+    }
 
 
 @router.get("/batches/{batch_id}/snapshot", summary="批次完整快照")
@@ -421,6 +521,77 @@ async def snapshot(
     if not data:
         raise HTTPException(status_code=404, detail="批次不存在")
     return {"ok": True, **data}
+
+
+@router.get("/batches/{batch_id}/export", summary="导出日志批次（txt/xlsx 下载）")
+async def export_batch(
+    batch_id: int,
+    store: SyslogStoreDep,
+    format: str = Query(default="txt", description="txt 或 xlsx"),
+) -> Response:
+    """把某个批次的全部日志导出为 txt（默认）或 xlsx，供浏览器直接下载。
+
+    日志本就存在 SQLite 里，这里把它还原成可读文本，便于离线归档、
+    分享或二次分析，不再只能整个 syslog.db 搬走。
+    """
+    if await asyncio.to_thread(store.get_batch, batch_id) is None:
+        raise HTTPException(status_code=404, detail="批次不存在")
+    events = await asyncio.to_thread(store.export_events, batch_id)
+
+    fmt = (format or "txt").strip().lower()
+    if fmt == "xlsx":
+        try:
+            data = await asyncio.to_thread(_export_xlsx, events)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename = f"syslog_batch_{batch_id}.xlsx"
+    else:
+        data = await asyncio.to_thread(_export_txt, events)
+        data = data.encode("utf-8-sig")
+        media = "text/plain; charset=utf-8"
+        filename = f"syslog_batch_{batch_id}.txt"
+
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/batches/{batch_id}/export-path", summary="按本地路径导出日志批次（桌面窗口模式）")
+async def export_batch_by_path(
+    batch_id: int,
+    req: ExportPathRequest,
+    store: SyslogStoreDep,
+) -> dict:
+    """把批次日志写到前端选定的本地路径（桌面窗口模式）。
+
+    桌面窗口（WebKitGTK）的 JS 处理二进制/下载不可靠，这里由后端直接
+    落盘，前端只负责弹「另存为」拿路径，与路测数据的 export-path 对称。
+    """
+    if await asyncio.to_thread(store.get_batch, batch_id) is None:
+        raise HTTPException(status_code=404, detail="批次不存在")
+    path = (req.path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="缺少保存路径")
+
+    events = await asyncio.to_thread(store.export_events, batch_id)
+    fmt = (req.format or "txt").strip().lower()
+    try:
+        if fmt == "xlsx":
+            data = await asyncio.to_thread(_export_xlsx, events)
+        else:
+            data = (await asyncio.to_thread(_export_txt, events)).encode("utf-8-sig")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    try:
+        Path(path).write_bytes(data)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"写入文件失败：{exc}") from exc
+
+    return {"ok": True, "path": path, "format": fmt, "total": len(events)}
 
 
 @router.get("/batches/{batch_id}/events", summary="分页查询日志")

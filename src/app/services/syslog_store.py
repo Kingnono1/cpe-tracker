@@ -256,7 +256,17 @@ class SyslogStore:
     # ------------------------------------------------------------------
     # 写入
     # ------------------------------------------------------------------
+    def _batch_exists(self, batch_id: int) -> bool:
+        return (
+            self._conn().execute(
+                "SELECT 1 FROM log_batch WHERE id=?", (batch_id,)
+            ).fetchone()
+            is not None
+        )
+
     def insert_events(self, batch_id: int, records: Iterable[SyslogRecord]) -> int:
+        if not self._batch_exists(batch_id):
+            return 0
         rows = []
         for r in records:
             ts = r.ts or r.local_ts
@@ -298,6 +308,8 @@ class SyslogStore:
         self, batch_id: int, rec: SyslogRecord
     ) -> Optional[dict[str, Any]]:
         """实时流单条写入，返回带数据库 id 的日志，供前端收藏/定位。"""
+        if not self._batch_exists(batch_id):
+            return None
         ts = rec.ts or rec.local_ts
         if ts is None:
             return None
@@ -352,6 +364,8 @@ class SyslogStore:
             return result
 
     def insert_metrics(self, batch_id: int, metrics: Iterable[MetricSample]) -> int:
+        if not self._batch_exists(batch_id):
+            return 0
         rows = []
         for m in metrics:
             if m.ts is None:
@@ -384,6 +398,8 @@ class SyslogStore:
         return len(rows)
 
     def insert_at(self, batch_id: int, exchanges: Iterable[Any]) -> int:
+        if not self._batch_exists(batch_id):
+            return 0
         rows = []
         for e in exchanges:
             rows.append(
@@ -522,6 +538,27 @@ class SyslogStore:
             item["message"] = mask_sensitive(item.get("message") or "")
             events.append(item)
         return {"total": total, "events": events}
+
+    def export_events(self, batch_id: int) -> list[dict[str, Any]]:
+        """导出某批次全部日志（升序），供导出 txt / xlsx 使用。
+
+        与 events() 不同：这里不套分页、不限条数，一次性取全量；字段含
+        时间/主机/级别/进程/方向/AT 命令/消息/来源，消息做脱敏。
+        """
+        rows = self._conn().execute(
+            """
+            SELECT ts, host, level, proc, direction, at_cmd, message, source
+            FROM log_event WHERE batch_id=?
+            ORDER BY ts, id
+            """,
+            (batch_id,),
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["message"] = mask_sensitive(item.get("message") or "")
+            out.append(item)
+        return out
 
     def get_event(self, event_id: int) -> Optional[dict[str, Any]]:
         row = self._conn().execute(

@@ -916,6 +916,55 @@
   }
 
   /* ================================================================
+     导出日志批次
+     ================================================================ */
+  function currentBatchId() {
+    if (state.batch && state.batch.id != null) return state.batch.id;
+    var sel = $('logBatch');
+    var v = parseInt(sel.value, 10);
+    return isFinite(v) ? v : null;
+  }
+
+  function exportBatch(format) {
+    var id = currentBatchId();
+    if (id == null) { toast('还没有可导出的日志批次', 'err'); return; }
+    format = format || 'txt';
+    var desktopApi = window.pywebview && window.pywebview.api;
+    var suffix = format === 'xlsx' ? '.xlsx' : '.txt';
+    var filename = 'syslog_batch_' + id + suffix;
+
+    // 桌面窗口：弹系统「另存为」拿路径，后端直接落盘
+    if (desktopApi && desktopApi.choose_save_path) {
+      desktopApi.choose_save_path(filename).then(function (r) {
+        if (!r || r.canceled) return;
+        if (!r.ok) { toast('保存失败：' + (r.error || '未知错误'), 'err'); return; }
+        var savePath = r.path || '';
+        if (savePath && suffix && !savePath.toLowerCase().endsWith(suffix)) {
+          savePath += suffix;
+        }
+        api('/batches/' + id + '/export-path', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: savePath, format: format })
+        }).then(function (d) {
+          toast('已导出 ' + (d.total || 0) + ' 条日志 → ' + (d.path || savePath), 'ok');
+        }).catch(function (e) { toast('导出失败：' + e.message, 'err'); });
+      }).catch(function () { toast('打开保存对话框失败', 'err'); });
+      return;
+    }
+
+    // 浏览器：直接下载
+    var url = API + '/batches/' + id + '/export?format=' + format;
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    toast('已开始导出 ' + filename, 'ok');
+  }
+
+  /* ================================================================
      导入
      ================================================================ */
   function triggerImport() {
@@ -1030,9 +1079,18 @@
     if (!state.batch || state.importing) return;
     if (!confirm('删除批次「' + (state.batch.name || '') + '」及其收藏？原始日志文件不会被删除。')) return;
     var id = state.batch.id;
-    api('/batches/' + id, { method: 'DELETE' }).then(function () {
+    api('/batches/' + id, { method: 'DELETE' }).then(function (d) {
       toast('已删除批次', 'ok');
       state.batch = null;
+      // 后端删除时若停了监听/补漏，同步前端状态，避免按钮仍显示“监听中”
+      if (d && d.stopped_live) {
+        applyLiveStatus({ running: false });
+        toast('已停止该批次的实时监听', '');
+      }
+      if (d && d.stopped_backfill) {
+        renderBackfillStatus({ running: false });
+        toast('已停止该批次的 HTTP 补漏', '');
+      }
       loadBatches();
     }).catch(function (e) {
       toast('删除失败: ' + e.message, 'err');
@@ -1948,6 +2006,8 @@
     $('btnLiveAuto').addEventListener('click', openAutoModal);
     $('btnLogStorage').addEventListener('click', openStorageModal);
     $('btnBackfillStop').addEventListener('click', stopBackfill);
+    $('btnLogExportTxt').addEventListener('click', function () { exportBatch('txt'); });
+    $('btnLogExportXlsx').addEventListener('click', function () { exportBatch('xlsx'); });
     $('btnAutoClose').addEventListener('click', closeAutoModal);
     $('btnAutoCancel').addEventListener('click', closeAutoModal);
     $('btnAutoRun').addEventListener('click', runAutoConfig);

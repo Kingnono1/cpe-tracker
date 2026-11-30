@@ -65,6 +65,43 @@ def test_store_roundtrip_and_bookmark(tmp_path):
     assert store.get_batch(batch_id) is None
 
 
+def test_export_events_returns_all_in_order(tmp_path):
+    """export_events 应返回批次全部日志（升序、脱敏、字段完整）。"""
+    store = SyslogStore(tmp_path / "syslog.db")
+    batch_id = store.create_batch("demo", "demo.tar.gz")
+    recs = merge_records(_records())
+    store.insert_events(batch_id, recs)
+
+    events = store.export_events(batch_id)
+    assert len(events) == len(recs)
+    # 升序
+    ts_list = [e["ts"] for e in events]
+    assert ts_list == sorted(ts_list)
+    # 字段齐全
+    for e in events:
+        for key in ("ts", "host", "level", "proc", "message", "source"):
+            assert key in e
+
+
+def test_export_txt_and_xlsx(tmp_path):
+    """导出辅助函数：txt 可读、xlsx 可生成，含消息内容。"""
+    from app.api.v1.syslog import _export_txt, _export_xlsx
+
+    events = [
+        {"ts": "2026-11-27 11:40:20", "host": "192.168.8.33", "level": "debug",
+         "proc": "cpe_atd", "direction": "R", "at_cmd": "MONSC", "message": "NR,460", "source": "live"},
+        {"ts": "2026-11-27 11:40:24", "host": "192.168.8.33", "level": "warning",
+         "proc": "cpe_atd", "direction": "", "at_cmd": "", "message": "cereg failed", "source": "live"},
+    ]
+    txt = _export_txt(events)
+    assert "2026-11-27 11:40:20" in txt
+    assert "cereg failed" in txt
+    assert "NR,460" in txt
+
+    xlsx = _export_xlsx(events)
+    assert xlsx[:2] == b"PK"  # xlsx 是 zip
+
+
 def test_select_chart_metrics_prefers_monsc():
     t = datetime(2026, 11, 27, 11, 40, 20)
     metrics = [
