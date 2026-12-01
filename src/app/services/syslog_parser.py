@@ -52,7 +52,7 @@ _FACILITY = r"(?:user|daemon|kern|syslog|auth|local[0-7])"
 
 _LIVE_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+"
-    r"(\d{1,3}(?:\.\d{1,3}){3})\s+([A-Za-z]+)\s+(.*)$",
+    r"(\S+)\s+([A-Za-z]+)\s+(.*)$",
     re.S,
 )
 _BACKFILL_RE = re.compile(
@@ -237,10 +237,12 @@ def detect_format(line: str) -> str:
     text = line.lstrip("\ufeff").strip()
     if _LEGACY_RE.match(text):
         return "legacy"
-    if _LIVE_RE.match(text):
-        return "live"
+    # backfill 有明确的 `|` 分隔符，比 live 更特异，需先判断：
+    # live 的 host 段放宽为 `\S+` 后，会误吞 `时间 | 正文` 的 `|`。
     if _BACKFILL_RE.match(text):
         return "backfill"
+    if _LIVE_RE.match(text):
+        return "live"
     if _RAW_RE.match(text):
         return "raw"
     if _MONITOR_RE.match(text):

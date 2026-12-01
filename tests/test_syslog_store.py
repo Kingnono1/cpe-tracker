@@ -83,9 +83,10 @@ def test_export_events_returns_all_in_order(tmp_path):
             assert key in e
 
 
-def test_export_txt_and_xlsx(tmp_path):
-    """导出辅助函数：txt 可读、xlsx 可生成，含消息内容。"""
-    from app.api.v1.syslog import _export_txt, _export_xlsx
+def test_export_txt_and_reimport(tmp_path):
+    """导出 txt 应可读、且原封不动再次导入能完整还原结构。"""
+    from app.api.v1.syslog import _export_txt
+    from app.services.syslog_parser import parse_lines
 
     events = [
         {"ts": "2026-11-27 11:40:20", "host": "192.168.8.33", "level": "debug",
@@ -98,8 +99,13 @@ def test_export_txt_and_xlsx(tmp_path):
     assert "cereg failed" in txt
     assert "NR,460" in txt
 
-    xlsx = _export_xlsx(events)
-    assert xlsx[:2] == b"PK"  # xlsx 是 zip
+    # 原封不动再导入：结构应完整还原，不再退化成 monitor
+    recs = list(parse_lines(txt.splitlines(), fmt="", source="live"))
+    assert len(recs) == 2
+    assert recs[0].host == "192.168.8.33"
+    assert recs[0].level == "debug"
+    assert recs[0].proc == "cpe_atd"
+    assert recs[1].level == "warning"
 
 
 def test_select_chart_metrics_prefers_monsc():

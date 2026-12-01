@@ -7,7 +7,7 @@
   <title>CPE 实时路测轨迹追踪系统</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <!-- 全部资源本地化，无任何 CDN 依赖，断网下渲染完全一致 -->
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261130h" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261130i" />
 </head>
 
 <body>
@@ -477,9 +477,7 @@
       <button class="btn primary small" id="btnLiveStart">开始监听</button>
       <button class="btn small" id="btnLiveStop" disabled>停止</button>
       <button class="btn small" id="btnLiveAuto" title="登录 CPE，把远程日志指向本机 IP:端口">自动配置 CPE</button>
-      <button class="btn small" id="btnLogStorage" title="自定义日志库存储目录">存储路径</button>
       <button class="btn small" id="btnLogExportTxt" title="导出当前批次日志为 txt 文本">导出 TXT</button>
-      <button class="btn small" id="btnLogExportXlsx" title="导出当前批次日志为 Excel">导出 Excel</button>
       <button class="btn small" id="btnBackfillStop" hidden title="停止 HTTP 补漏">停补漏</button>
       <span class="log-live-status" id="logLiveStatus">未启动</span>
       <span class="log-live-status" id="logBackfillStatus">补漏未启动</span>
@@ -660,42 +658,11 @@
         </div>
       </div>
     </div>
-
-    <div class="log-modal" id="logStorageModal" hidden>
-      <div class="log-modal-card">
-        <div class="log-modal-head">
-          <span>日志存储路径</span>
-          <button class="btn icon" id="btnStorageClose" title="关闭">×</button>
-        </div>
-        <div class="log-modal-body">
-          <div class="log-modal-hint" id="storageCurrent">当前：—</div>
-          <div class="log-modal-grid">
-            <label class="full">新目录
-              <input id="storagePath" placeholder="/mnt/data/cpe-logs 或 D:\CPE-Logs" autocomplete="off" spellcheck="false" />
-            </label>
-          </div>
-          <div class="log-modal-row">
-            <button class="btn" id="btnStorageBrowse" title="打开系统目录选择框"><svg class="ic"><use href="#i-file"/></svg> 浏览…</button>
-            <span class="log-modal-hint" id="storageBrowseHint"></span>
-          </div>
-          <div class="log-modal-hint">
-            保存后会先把当前日志库备份到新目录；重启软件后使用新目录。
-            目标目录已有 syslog.db 时不会覆盖，会直接使用目标库。
-          </div>
-          <div class="log-modal-hint" id="storageHint"></div>
-        </div>
-        <div class="log-modal-actions">
-          <button class="btn" id="btnStorageReset">恢复默认</button>
-          <button class="btn" id="btnStorageCancel">取消</button>
-          <button class="btn primary" id="btnStorageSave">保存</button>
-        </div>
-      </div>
-    </div>
   </section>
 
-  <script src="/static/js/coord.js?v=20261130h"></script>
-  <script src="/static/js/map-engine.js?v=20261130h"></script>
-  <script src="/static/js/app.js?v=20261130h"></script>
+  <script src="/static/js/coord.js?v=20261130i"></script>
+  <script src="/static/js/map-engine.js?v=20261130i"></script>
+  <script src="/static/js/app.js?v=20261130i"></script>
 </body>
 
 </html>

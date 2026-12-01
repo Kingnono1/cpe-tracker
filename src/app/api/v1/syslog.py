@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import csv
-import io
 import socket
 import uuid
 from datetime import datetime
@@ -19,7 +17,6 @@ from app.dependencies import (
     SyslogBackfillDep,
     SyslogImporterDep,
     SyslogReceiverDep,
-    SyslogStorageDep,
     SyslogStoreDep,
 )
 from app.config import Settings
@@ -80,80 +77,35 @@ class BackfillStartRequest(BaseModel):
     batch_id: int | None = Field(default=None, description="并入哪个批次；空则新建")
 
 
-class StorageRequest(BaseModel):
-    """自定义日志库目录。"""
-
-    path: str = Field(description="新目录，必须可写")
-
-
 class ExportPathRequest(BaseModel):
     """按本地路径导出日志批次（桌面窗口模式）。"""
 
     path: str = Field(description="导出文件的本地绝对路径")
-    format: str = Field(default="txt", description="txt 或 xlsx")
-
-
-# openpyxl 用于日志 xlsx 导出；缺包时降级为友好报错。
-try:
-    from openpyxl import Workbook
-except ImportError:  # noqa: BLE001
-    Workbook = None  # type: ignore[assignment]
-
-_EXPORT_HEADER = ["时间", "主机", "级别", "进程", "方向", "AT命令", "消息", "来源"]
 
 
 def _export_txt(events: list[dict]) -> str:
-    """把日志批次序列化成可读的 txt 文本。
+    """把日志批次序列化成可读、且可再次导入的 txt 文本。
 
-    每行：时间 主机 [级别] [进程] 消息。与 syslog 原始形态接近，
-    可直接用文本工具打开，也便于再次导入（若按日志格式解析）。
+    每行采用与实时流相同的格式：``时间 主机 级别 进程: 消息``，
+    与 ``parse_lines`` 的 live 解析器（``_LIVE_RE``）对齐，这样导出的 txt
+    原封不动再次导入时能完整还原主机/级别/进程/消息，不会退化成 monitor。
+    AT 方向/命令不做额外拼接——消息里的 ``Read[...]``/``Write:`` 前缀会在
+    再次导入时由 ``_apply_at`` 自动重建方向与命令名。
     """
     lines: list[str] = []
     for e in events:
         ts = e.get("ts") or ""
-        host = e.get("host") or ""
-        level = (e.get("level") or "").upper()
+        host = e.get("host") or "-"
+        level = (e.get("level") or "").lower() or "info"
         proc = e.get("proc") or ""
-        direction = e.get("direction") or ""
-        at_cmd = e.get("at_cmd") or ""
         message = (e.get("message") or "").replace("\n", " ").strip()
 
-        segs = [ts, host]
-        if level:
-            segs.append(f"[{level}]")
+        segs = [ts, host, level]
         if proc:
             segs.append(f"{proc}:")
-        if direction == "W" and at_cmd:
-            segs.append(f"AT> {at_cmd}")
-        elif direction == "R" and at_cmd:
-            segs.append(f"AT< {at_cmd}")
         segs.append(message)
         lines.append(" ".join(x for x in segs if x))
     return "\n".join(lines) + ("\n" if lines else "")
-
-
-def _export_xlsx(events: list[dict]) -> bytes:
-    """把日志批次序列化成单 sheet 的 xlsx 字节流。"""
-    if Workbook is None:
-        raise RuntimeError("缺少 openpyxl 依赖，无法生成 Excel 文件")
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "日志"
-    ws.append(_EXPORT_HEADER)
-    for e in events:
-        ws.append([
-            e.get("ts") or "",
-            e.get("host") or "",
-            e.get("level") or "",
-            e.get("proc") or "",
-            e.get("direction") or "",
-            e.get("at_cmd") or "",
-            e.get("message") or "",
-            e.get("source") or "",
-        ])
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
 
 
 @router.get("/status", summary="日志工作区状态")
@@ -343,63 +295,6 @@ async def backfill_stop(backfill: SyslogBackfillDep) -> dict:
     return {"ok": True, "status": backfill.status()}
 
 
-@router.get("/storage", summary="日志存储目录")
-async def storage_info(
-    store: SyslogStoreDep,
-    storage: SyslogStorageDep,
-) -> dict:
-    """返回当前日志库目录和默认目录。"""
-    current = storage.current_dir()
-    return {
-        "ok": True,
-        "dir": str(current),
-        "default_dir": str(storage.default_dir),
-        "db_path": str(store.db_path),
-    }
-
-
-@router.post("/storage", summary="设置日志存储目录")
-async def storage_set(
-    req: StorageRequest,
-    store: SyslogStoreDep,
-    storage: SyslogStorageDep,
-) -> dict:
-    """保存新目录，并把当前数据库备份过去（目标不存在时）。"""
-    raw = (req.path or "").strip()
-    if not raw:
-        raise HTTPException(status_code=400, detail="目录不能为空")
-    try:
-        new_dir = await asyncio.to_thread(storage.set_dir, raw)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    target_db = new_dir / "syslog.db"
-    copied = await asyncio.to_thread(store.backup_to, target_db)
-    return {
-        "ok": True,
-        "dir": str(new_dir),
-        "default_dir": str(storage.default_dir),
-        "db_path": str(target_db),
-        "copied": bool(copied),
-        "restart_required": str(new_dir) != str(store.db_path.parent),
-        "message": (
-            f"已备份当前日志库到 {target_db}，重启软件后生效"
-            if copied else f"目标已有日志库 {target_db}，重启软件后使用该库"
-        ),
-    }
-
-
-@router.post("/storage/reset", summary="恢复默认日志目录")
-async def storage_reset(storage: SyslogStorageDep) -> dict:
-    """删除自定义目录配置；重启后回默认目录。"""
-    default = await asyncio.to_thread(storage.reset)
-    return {
-        "ok": True,
-        "dir": str(default),
-        "restart_required": True,
-        "message": "已恢复默认目录，重启软件后生效",
-    }
-
-
 @router.post("/import", summary="导入 syslog 压缩包或日志文件")
 async def import_logs(
     store: SyslogStoreDep,
@@ -523,13 +418,12 @@ async def snapshot(
     return {"ok": True, **data}
 
 
-@router.get("/batches/{batch_id}/export", summary="导出日志批次（txt/xlsx 下载）")
+@router.get("/batches/{batch_id}/export", summary="导出日志批次（txt 下载）")
 async def export_batch(
     batch_id: int,
     store: SyslogStoreDep,
-    format: str = Query(default="txt", description="txt 或 xlsx"),
 ) -> Response:
-    """把某个批次的全部日志导出为 txt（默认）或 xlsx，供浏览器直接下载。
+    """把某个批次的全部日志导出为 txt，供浏览器直接下载。
 
     日志本就存在 SQLite 里，这里把它还原成可读文本，便于离线归档、
     分享或二次分析，不再只能整个 syslog.db 搬走。
@@ -538,19 +432,9 @@ async def export_batch(
         raise HTTPException(status_code=404, detail="批次不存在")
     events = await asyncio.to_thread(store.export_events, batch_id)
 
-    fmt = (format or "txt").strip().lower()
-    if fmt == "xlsx":
-        try:
-            data = await asyncio.to_thread(_export_xlsx, events)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        filename = f"syslog_batch_{batch_id}.xlsx"
-    else:
-        data = await asyncio.to_thread(_export_txt, events)
-        data = data.encode("utf-8-sig")
-        media = "text/plain; charset=utf-8"
-        filename = f"syslog_batch_{batch_id}.txt"
+    data = (await asyncio.to_thread(_export_txt, events)).encode("utf-8-sig")
+    media = "text/plain; charset=utf-8"
+    filename = f"syslog_batch_{batch_id}.txt"
 
     return Response(
         content=data,
@@ -577,21 +461,14 @@ async def export_batch_by_path(
         raise HTTPException(status_code=400, detail="缺少保存路径")
 
     events = await asyncio.to_thread(store.export_events, batch_id)
-    fmt = (req.format or "txt").strip().lower()
-    try:
-        if fmt == "xlsx":
-            data = await asyncio.to_thread(_export_xlsx, events)
-        else:
-            data = (await asyncio.to_thread(_export_txt, events)).encode("utf-8-sig")
-    except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    data = (await asyncio.to_thread(_export_txt, events)).encode("utf-8-sig")
 
     try:
         Path(path).write_bytes(data)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"写入文件失败：{exc}") from exc
 
-    return {"ok": True, "path": path, "format": fmt, "total": len(events)}
+    return {"ok": True, "path": path, "format": "txt", "total": len(events)}
 
 
 @router.get("/batches/{batch_id}/events", summary="分页查询日志")

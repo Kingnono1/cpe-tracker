@@ -842,80 +842,6 @@
   }
 
   /* ================================================================
-     日志存储目录
-     ================================================================ */
-  function openStorageModal() {
-    $('logStorageModal').hidden = false;
-    $('storageHint').textContent = '';
-    api('/storage').then(function (d) {
-      $('storageCurrent').textContent = '当前：' + (d.dir || '—');
-      $('storagePath').value = d.dir || '';
-    }).catch(function (e) {
-      $('storageCurrent').textContent = '读取失败：' + e.message;
-    });
-  }
-
-  function closeStorageModal() {
-    $('logStorageModal').hidden = true;
-  }
-
-  function browseStorageDir() {
-    var api = window.pywebview && window.pywebview.api;
-    var hint = $('storageBrowseHint');
-    if (!api || !api.choose_directory) {
-      hint.textContent = '当前为浏览器模式，请手动输入目录路径';
-      return;
-    }
-    hint.textContent = '正在打开目录选择框…';
-    api.choose_directory().then(function (r) {
-      if (!r || r.canceled) {
-        hint.textContent = '';
-        return;
-      }
-      if (!r.ok) {
-        hint.textContent = '打开失败：' + (r.error || '未知错误');
-        return;
-      }
-      $('storagePath').value = r.path || '';
-      hint.textContent = '';
-    }).catch(function (e) {
-      hint.textContent = '打开失败：' + e.message;
-    });
-  }
-
-  function saveStorage() {
-    var path = ($('storagePath').value || '').trim();
-    if (!path) {
-      toast('请填写目录', 'err');
-      return;
-    }
-    $('btnStorageSave').disabled = true;
-    api('/storage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: path })
-    }).then(function (d) {
-      $('storageHint').textContent = (d.message || '已保存') + '（重启后生效）';
-      $('storageCurrent').textContent = '当前运行目录：' + (d.db_path || '');
-      toast('存储路径已保存，重启软件后生效', 'ok');
-      $('btnStorageSave').disabled = false;
-    }).catch(function (e) {
-      $('storageHint').textContent = '保存失败：' + e.message;
-      $('btnStorageSave').disabled = false;
-    });
-  }
-
-  function resetStorage() {
-    api('/storage/reset', { method: 'POST' }).then(function (d) {
-      $('storageHint').textContent = (d.message || '已恢复默认') + '（重启后生效）';
-      $('storageCurrent').textContent = '默认目录：' + (d.dir || '—');
-      toast('已恢复默认存储路径，重启后生效', 'ok');
-    }).catch(function (e) {
-      $('storageHint').textContent = '恢复失败：' + e.message;
-    });
-  }
-
-  /* ================================================================
      导出日志批次
      ================================================================ */
   function currentBatchId() {
@@ -925,12 +851,11 @@
     return isFinite(v) ? v : null;
   }
 
-  function exportBatch(format) {
+  function exportBatch() {
     var id = currentBatchId();
     if (id == null) { toast('还没有可导出的日志批次', 'err'); return; }
-    format = format || 'txt';
     var desktopApi = window.pywebview && window.pywebview.api;
-    var suffix = format === 'xlsx' ? '.xlsx' : '.txt';
+    var suffix = '.txt';
     var filename = 'syslog_batch_' + id + suffix;
 
     // 桌面窗口：弹系统「另存为」拿路径，后端直接落盘
@@ -939,13 +864,13 @@
         if (!r || r.canceled) return;
         if (!r.ok) { toast('保存失败：' + (r.error || '未知错误'), 'err'); return; }
         var savePath = r.path || '';
-        if (savePath && suffix && !savePath.toLowerCase().endsWith(suffix)) {
+        if (savePath && !savePath.toLowerCase().endsWith(suffix)) {
           savePath += suffix;
         }
         api('/batches/' + id + '/export-path', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: savePath, format: format })
+          body: JSON.stringify({ path: savePath, format: 'txt' })
         }).then(function (d) {
           toast('已导出 ' + (d.total || 0) + ' 条日志 → ' + (d.path || savePath), 'ok');
         }).catch(function (e) { toast('导出失败：' + e.message, 'err'); });
@@ -954,7 +879,7 @@
     }
 
     // 浏览器：直接下载
-    var url = API + '/batches/' + id + '/export?format=' + format;
+    var url = API + '/batches/' + id + '/export?format=txt';
     var a = document.createElement('a');
     a.href = url;
     a.download = filename;
@@ -2004,18 +1929,11 @@
     $('btnLiveStart').addEventListener('click', startLive);
     $('btnLiveStop').addEventListener('click', stopLive);
     $('btnLiveAuto').addEventListener('click', openAutoModal);
-    $('btnLogStorage').addEventListener('click', openStorageModal);
     $('btnBackfillStop').addEventListener('click', stopBackfill);
-    $('btnLogExportTxt').addEventListener('click', function () { exportBatch('txt'); });
-    $('btnLogExportXlsx').addEventListener('click', function () { exportBatch('xlsx'); });
+    $('btnLogExportTxt').addEventListener('click', exportBatch);
     $('btnAutoClose').addEventListener('click', closeAutoModal);
     $('btnAutoCancel').addEventListener('click', closeAutoModal);
     $('btnAutoRun').addEventListener('click', runAutoConfig);
-    $('btnStorageClose').addEventListener('click', closeStorageModal);
-    $('btnStorageCancel').addEventListener('click', closeStorageModal);
-    $('btnStorageSave').addEventListener('click', saveStorage);
-    $('btnStorageBrowse').addEventListener('click', browseStorageDir);
-    $('btnStorageReset').addEventListener('click', resetStorage);
     $('logLiveBind').addEventListener('change', function () {
       state.live.bindIp = this.value;
       try { localStorage.setItem('cpe_live_bind', this.value); } catch (e) {}
