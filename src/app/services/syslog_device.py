@@ -15,6 +15,7 @@ import urllib.request
 from typing import Optional
 
 from app.services.syslog_parser import decode_line
+from app.utils.crypto import encrypt_password
 
 
 class CPEWebError(RuntimeError):
@@ -59,7 +60,7 @@ class CPEWebClient:
         self.logged_in = False
 
     def login(self) -> None:
-        """登录 CPE；失败抛 CPEWebError。"""
+        """登录 CPE；失败抛 CPEWebError。明文优先，失败回退密文。"""
         if not self.password_enc:
             raise CPEWebError("没有可用的 CPE 登录密码，请先在路测页保存 CPE 密码")
         try:
@@ -67,31 +68,42 @@ class CPEWebClient:
         except Exception:
             # login.asp 不可达时下面仍会给出更具体的错误
             pass
-        data = urllib.parse.urlencode(
-            {
-                "_csrf": "",
-                "language": "zhcn",
-                "encrypted": "true",
-                "betterlte_login_user": self.username,
-                "betterlte_login_pass": self.password_enc,
-                "submit": "登录",
-            }
-        ).encode()
-        req = urllib.request.Request(
-            self.base + "/goform/UserLogin", data=data, method="POST"
-        )
-        req.add_header("Content-Type", "application/x-www-form-urlencoded")
-        req.add_header("Referer", self.base + "/login.asp")
-        req.add_header("User-Agent", "Mozilla/5.0")
+
+        # 明文优先，密文兜底
+        attempts = [("false", self.password_enc)]
         try:
-            resp = self.opener.open(req, timeout=self.timeout)
-            resp.read()
-        except Exception as e:  # noqa: BLE001
-            raise CPEWebError(f"登录 CPE 失败：{e}") from e
-        location = (resp.headers.get("Location", "") or "").lower()
-        if "login" in location:
-            raise CPEWebError("登录 CPE 失败：账号或密码不对")
-        self.logged_in = True
+            attempts.append(("true", encrypt_password(self.password_enc)))
+        except Exception:  # noqa: BLE001
+            pass
+
+        last_loc = ""
+        for encrypted_flag, pass_value in attempts:
+            data = urllib.parse.urlencode(
+                {
+                    "_csrf": "",
+                    "language": "zhcn",
+                    "encrypted": encrypted_flag,
+                    "betterlte_login_user": self.username,
+                    "betterlte_login_pass": pass_value,
+                    "submit": "登录",
+                }
+            ).encode()
+            req = urllib.request.Request(
+                self.base + "/goform/UserLogin", data=data, method="POST"
+            )
+            req.add_header("Content-Type", "application/x-www-form-urlencoded")
+            req.add_header("Referer", self.base + "/login.asp")
+            req.add_header("User-Agent", "Mozilla/5.0")
+            try:
+                resp = self.opener.open(req, timeout=self.timeout)
+                resp.read()
+            except Exception as e:  # noqa: BLE001
+                raise CPEWebError(f"登录 CPE 失败：{e}") from e
+            last_loc = (resp.headers.get("Location", "") or "").lower()
+            if "login" not in last_loc:
+                self.logged_in = True
+                return
+        raise CPEWebError("登录 CPE 失败：账号或密码不对")
 
     def _get(self, path: str, timeout: Optional[float] = None) -> bytes:
         if not self.logged_in:

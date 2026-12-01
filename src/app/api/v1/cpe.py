@@ -26,7 +26,7 @@ from app.schemas.api import (
 )
 from app.services.sources.base import SourceError
 from app.services.sources.cpe import CPESource
-from app.utils.crypto import encrypt_password, mask_secret
+from app.utils.crypto import mask_secret
 from app.utils.env_store import update_env
 from app.utils.logging import logger
 
@@ -106,16 +106,10 @@ async def set_cpe_config(
     host = _normalize_host(body.host)
     username = body.username.strip() or "admin"
 
-    # 1) 密码：填了就重新加密，留空沿用旧的
-    password_enc: str | None = None
-    if body.password:
-        try:
-            password_enc = encrypt_password(body.password)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-
-    effective_enc = password_enc or settings.cpe_password_enc.strip()
-    if not effective_enc:
+    # 密码：填了就存明文（登录时明文优先、密文兜底），留空沿用旧的
+    password = body.password.strip() if body.password else ""
+    effective = password or settings.cpe_password_enc.strip()
+    if not effective:
         raise HTTPException(
             status_code=400,
             detail="还没有可用的登录密码，请填写设备登录密码（浏览器登录设备用的那个）",
@@ -125,7 +119,7 @@ async def set_cpe_config(
     updates = {
         "CPE_HOST": host,
         "CPE_USERNAME": username,
-        "CPE_PASSWORD_ENC": effective_enc,
+        "CPE_PASSWORD_ENC": effective,
     }
     try:
         update_env(updates)
@@ -140,7 +134,7 @@ async def set_cpe_config(
         update={
             "cpe_host": host,
             "cpe_username": username,
-            "cpe_password_enc": effective_enc,
+            "cpe_password_enc": effective,
         }
     )
 
@@ -175,7 +169,7 @@ async def set_cpe_config(
     # 4) 试通了才真正切到这台设备
     if ok and body.connect:
         await collector.apply_cpe_settings(
-            host=host, username=username, password_enc=effective_enc
+            host=host, username=username, password_enc=effective
         )
         # 下次启动按真实设备起，但保持当前数据源类型：
         # 用户若在「双 CPE」下连接主 CPE，不应被硬切回单 CPE。
@@ -223,16 +217,10 @@ async def set_cpe2_config(
     host = _normalize_host(body.host)
     username = body.username.strip() or "admin"
 
-    # 密码：填了就加密，留空沿用主 CPE 的密码
-    password_enc: str | None = None
-    if body.password:
-        try:
-            password_enc = encrypt_password(body.password)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-
-    effective_enc = password_enc or settings.cpe_password_enc.strip()
-    if not effective_enc:
+    # 密码：填了就存明文，留空沿用主 CPE 的密码
+    password = body.password.strip() if body.password else ""
+    effective = password or settings.cpe_password_enc.strip()
+    if not effective:
         raise HTTPException(
             status_code=400,
             detail="还没有可用的登录密码，请填写从 CPE 密码（或先配置主 CPE 密码）",
@@ -244,8 +232,8 @@ async def set_cpe2_config(
         "CPE2_USERNAME": username,
     }
     # 从 CPE 密码只有显式填写时才单独保存；否则运行时沿用主 CPE 密码
-    if password_enc:
-        updates["CPE2_PASSWORD_ENC"] = password_enc
+    if password:
+        updates["CPE2_PASSWORD_ENC"] = password
     try:
         update_env(updates)
     except OSError as e:
@@ -259,7 +247,7 @@ async def set_cpe2_config(
         update={
             "cpe2_host": host,
             "cpe2_username": username,
-            "cpe2_password_enc": effective_enc,
+            "cpe2_password_enc": effective,
         }
     )
     t0 = time.perf_counter()
@@ -267,7 +255,7 @@ async def set_cpe2_config(
         trial_settings,
         host=host,
         username=username,
-        password_enc=effective_enc,
+        password_enc=effective,
     )
     sn = ""
     reachable = False
@@ -299,7 +287,7 @@ async def set_cpe2_config(
         # 试连成功后重建运行中的数据源：否则采集循环仍持有旧的从 CPE 源，
         # 继续用旧 IP 连（表现就是「换了从 CPE 却一直报旧地址错误」）。
         await collector.apply_cpe2_settings(
-            host=host, username=username, password_enc=effective_enc
+            host=host, username=username, password_enc=effective
         )
         message += "，已更新从 CPE 参数并重建数据源"
     elif ok:

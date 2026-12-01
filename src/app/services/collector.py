@@ -289,7 +289,7 @@ class CollectorService:
         Args:
             host: 设备 IP 或主机名
             username: 登录用户名
-            password_enc: 新的密码密文；None 表示沿用已保存的密码
+            password_enc: 新的密码（明文）；None 表示沿用已保存的密码
         """
         self._s.cpe_host = host
         self._s.cpe_username = username
@@ -337,7 +337,7 @@ class CollectorService:
         Args:
             host: 从 CPE 设备 IP 或主机名
             username: 从 CPE 登录用户名
-            password_enc: 新的从 CPE 密码密文；None 表示沿用已保存的密码
+            password_enc: 新的从 CPE 密码（明文）；None 表示沿用已保存的密码
         """
         self._s.cpe2_host = host
         self._s.cpe2_username = username

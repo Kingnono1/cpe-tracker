@@ -18,6 +18,7 @@ import httpx
 from app.config import CRS, GPS_PATTERN, Settings
 from app.models.track import TrackPoint
 from app.services.sources.base import DataSource, SourceError
+from app.utils.crypto import encrypt_password
 from app.utils.logging import logger
 
 _SESSION_COOKIE = "-goahead-session-"
@@ -150,57 +151,76 @@ class CPESource(DataSource):
 
         logger.info(
             f"[cpelogin] 开始登录 {url} | user={self._username} "
-            f"| 密文长度={len(pwd)} | 超时={self._s.cpe_login_timeout}s"
+            f"| 密码长度={len(pwd)} | 超时={self._s.cpe_login_timeout}s"
         )
 
         # 前置拦截：空密码是最高频的失败原因，提前给出可操作提示，不浪费一次请求
         if not pwd:
             raise SourceError(
-                "未配置 CPE 登录密码密文（CPE_PASSWORD_ENC 为空）。"
-                "请在项目根目录 .env 中设置 CPE_PASSWORD_ENC=<密文>；"
-                "旧版取值见 old_version/config.cfg 的 password_enc。"
-                "注意是设备登录页 JS 加密后的密文，不是明文密码。"
+                "未配置 CPE 登录密码（CPE_PASSWORD 为空）。"
+                "请在界面「CPE 连接」里填写设备登录密码（浏览器登录设备用的那个明文密码）。"
             )
 
-        payload = {
-            "_csrf": "",
-            "language": "zhcn",
-            "encrypted": "true",
-            "betterlte_login_user": self._username,
-            "betterlte_login_pass": pwd,
-            "submit": "提 交",
-        }
-        logger.debug(f"[cpelogin] 表单字段: {list(payload)} | Referer={self.referer}")
-
-        t0 = time.perf_counter()
+        # 登录策略：优先明文提交（与浏览器登录页一致），失败再回退密文提交。
+        # 不同固件的登录页对 encrypted 字段的接受程度不同，双保险最稳妥。
+        attempts = [
+            ("false", pwd, "明文"),
+        ]
         try:
-            r = await self._client.post(
-                self._s.cpe_login_path, data=payload, timeout=self._s.cpe_login_timeout
+            attempts.append(("true", encrypt_password(pwd), "密文"))
+        except Exception as e:  # noqa: BLE001 - 加密失败不应阻断明文尝试
+            logger.warning(f"[cpelogin] 密文兜底准备失败（忽略，仍可走明文）: {e}")
+
+        last_reason = ""
+        for encrypted_flag, pass_value, label in attempts:
+            payload = {
+                "_csrf": "",
+                "language": "zhcn",
+                "encrypted": encrypted_flag,
+                "betterlte_login_user": self._username,
+                "betterlte_login_pass": pass_value,
+                "submit": "提 交",
+            }
+            logger.debug(
+                f"[cpelogin] 尝试{label}登录 | Referer={self.referer} | 字段={list(payload)}"
             )
-        except httpx.HTTPError as e:
+
+            t0 = time.perf_counter()
+            try:
+                r = await self._client.post(
+                    self._s.cpe_login_path,
+                    data=payload,
+                    timeout=self._s.cpe_login_timeout,
+                )
+            except httpx.HTTPError as e:
+                ms = (time.perf_counter() - t0) * 1000
+                logger.error(
+                    f"[cpelogin] ✗ {label}登录请求异常 {ms:.0f}ms — {type(e).__name__}: {e}"
+                )
+                raise SourceError(
+                    f"登录请求失败（{type(e).__name__}）: {e}；"
+                    f"请确认本机与 {self._host} 在同一网段且设备 Web 服务正常"
+                ) from e
+
             ms = (time.perf_counter() - t0) * 1000
-            logger.error(f"[cpelogin] ✗ 请求异常 {ms:.0f}ms — {type(e).__name__}: {e}")
-            raise SourceError(
-                f"登录请求失败（{type(e).__name__}）: {e}；"
-                f"请确认本机与 {self._host} 在同一网段且设备 Web 服务正常"
-            ) from e
+            chain = " -> ".join(str(h.status_code) for h in r.history) or "无"
+            logger.info(
+                f"[cpelogin] {label}登录 HTTP {r.status_code} {ms:.0f}ms | "
+                f"重定向链=[{chain}] | 落地={r.url}"
+            )
 
-        ms = (time.perf_counter() - t0) * 1000
-        chain = " -> ".join(str(h.status_code) for h in r.history) or "无"
-        logger.info(
-            f"[cpelogin] HTTP {r.status_code} {ms:.0f}ms | 重定向链=[{chain}] | 落地={r.url}"
-        )
+            names = list(self._client.cookies.keys())
+            logger.info(f"[cpelogin] {label}登录 收到 Cookie: {names or '无'}")
 
-        names = list(self._client.cookies.keys())
-        logger.info(f"[cpelogin] 收到 Cookie: {names or '无'}")
+            if _SESSION_COOKIE in self._client.cookies:
+                logger.success(f"[cpelogin] ✓ {label}登录成功 @ {self._host}（{ms:.0f}ms）")
+                return
 
-        if _SESSION_COOKIE not in self._client.cookies:
-            reason = self._diagnose_login_failure(r)
-            logger.error(f"[cpelogin] ✗ 登录失败 — {reason}")
-            logger.error(f"[cpelogin]   响应片段: {r.text[:200]!r}")
-            raise SourceError(f"登录失败：{reason}")
+            last_reason = self._diagnose_login_failure(r)
+            logger.warning(f"[cpelogin] {label}登录未成功 — {last_reason}")
 
-        logger.success(f"[cpelogin] ✓ 登录成功 @ {self._host}（{ms:.0f}ms）")
+        logger.error(f"[cpelogin] ✗ 登录失败（明文+密文均未成功）— {last_reason}")
+        raise SourceError(f"登录失败：{last_reason}")
 
     def _diagnose_login_failure(self, r: httpx.Response) -> str:
         """根据登录响应推断失败原因。
@@ -222,12 +242,12 @@ class CPESource(DataSource):
         if not r.history:
             return (
                 "未发生重定向且无会话 Cookie，设备仍停留在登录页——"
-                "密码密文很可能不正确或已失效"
+                "账号或密码可能不正确"
             )
         if "UserLogin" in str(r.url) or "login" in str(r.url).lower():
-            return "被重定向回登录页，密码密文不正确"
+            return "被重定向回登录页，账号或密码不正确"
         if any(k in body for k in ("密码错误", "用户名或密码", "incorrect", "invalid")):
-            return "设备明确提示凭据错误，请核对 CPE_PASSWORD_ENC"
+            return "设备明确提示凭据错误，请核对账号和密码"
         return (
             "HTTP 正常但未下发会话 Cookie，可能设备已达最大登录会话数"
             "（请退出设备 Web 页面其他登录，或重启设备后重试）"

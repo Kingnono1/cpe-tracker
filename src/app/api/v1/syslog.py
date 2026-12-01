@@ -21,7 +21,6 @@ from app.dependencies import (
 )
 from app.config import Settings
 from app.services.syslog_device import CPEWebClient, CPEWebError, local_ip_for
-from app.utils.crypto import encrypt_password
 
 router = APIRouter(prefix="/syslog", tags=["syslog"])
 
@@ -189,20 +188,14 @@ def _resolve_credentials(
     username: str,
     password: str,
 ) -> tuple[str, str, str]:
-    """合并请求参数和路测页已保存的 CPE 凭据。"""
+    """合并请求参数和路测页已保存的 CPE 凭据（密码为明文）。"""
     use_host = (host or settings.cpe_host).strip()
     use_user = (username or settings.cpe_username or "admin").strip() or "admin"
-    if password:
-        try:
-            use_pass = encrypt_password(password)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-    else:
-        use_pass = settings.cpe_password_enc.strip()
+    use_pass = (password or settings.cpe_password_enc).strip()
     if not use_pass:
         raise HTTPException(
             status_code=400,
-            detail="还没有 CPE 密码，请填一次设备登录密码（会按设备登录页规则加密）",
+            detail="还没有 CPE 密码，请填一次设备登录密码（浏览器登录设备用的明文密码）",
         )
     return use_host, use_user, use_pass
 

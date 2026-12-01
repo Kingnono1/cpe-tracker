@@ -112,9 +112,9 @@ class Settings(BaseSettings):
     cpe_password_enc: str = Field(
         default="",
         description=(
-            "CPE 登录密码密文（不是明文！设备登录页 JS 加密后的串，"
-            "旧版存放于 old_version/config.cfg 的 password_enc）。"
-            "留空必定登录失败，须在 .env 配置 CPE_PASSWORD_ENC。"
+            "CPE 登录密码（明文，浏览器登录设备时用的那个）。"
+            "字段名保留 _enc 是为兼容旧版 .env；登录时明文优先，失败自动回退密文。"
+            "留空则登录失败，须在 .env 配置 CPE_PASSWORD_ENC 或界面填写。"
         ),
     )
     cpe_login_path: str = "/goform/UserLogin"
@@ -143,7 +143,7 @@ class Settings(BaseSettings):
     cpe2_username: str = "admin"
     cpe2_password_enc: str = Field(
         default="",
-        description="从 CPE 登录密码密文（双 CPE 模式，留空则沿用主 CPE 的密码）",
+        description="从 CPE 登录密码（明文，双 CPE 模式，留空则沿用主 CPE 的密码）",
     )
 
     # ------------------------------------------------------------------
