@@ -13,6 +13,9 @@ dist/
 release/
 installer_output/
 
+# Doc generation working dir (temp intermediates; final docs live in docs/)
+output/
+
 # Runtime data (never commit real drive-test data)
 data/
 data_dev/
